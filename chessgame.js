@@ -48,12 +48,17 @@ const tag = u => '@' + u.split('@')[0]
 const clock = ms => ms >= 3600000 ? `${Math.ceil(ms / 3600000)}h` : `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
 
 export function tryMove(chess, text) {
-  const uci = text.match(/^([a-h][1-8])([a-h][1-8])([qrbn])?$/i)
-  const san = text.replace(/^[o0]-[o0](-[o0])?/i, m => m.toUpperCase().replaceAll('0', 'O'))
-    .replace(/^[nrqk]/, c => c.toUpperCase()).replace(/=?[qrbn](?=[+#]?$)/, c => c.toUpperCase())
-  const options = uci ? [{ from: uci[1].toLowerCase(), to: uci[2].toLowerCase(), promotion: uci[3]?.toLowerCase() }] : [san, san.replace(/^b/, 'B')]
-  for (const m of options) try { return chess.move(m, { strict: false }) } catch {}
-  return null
+  const input = text.trim()
+  const legal = chess.moves({ verbose: true })
+  const uci = input.match(/^([a-h][1-8])([a-h][1-8])([qrbn])?$/i)
+  const move = uci
+    ? legal.find(m => m.from === uci[1].toLowerCase() && m.to === uci[2].toLowerCase() && (m.promotion || '') === (uci[3] || '').toLowerCase())
+    : legal.find(m => {
+      const san = input.replace(/^0-0(-0)?/i, m => m.toUpperCase().replaceAll('0', 'O'))
+      const normalize = s => s.toLowerCase().replace(/[+#]$/, '').replaceAll('=', '')
+      return normalize(m.san) === normalize(san)
+    })
+  return move ? chess.move({ from: move.from, to: move.to, promotion: move.promotion }) : null
 }
 
 async function show(sock, jid, game, note) {
@@ -114,11 +119,19 @@ function arm(sock, jid, g, save) {
   const game = games.get(jid), side = game.chess.turn(), other = side === 'w' ? 'b' : 'w'
   clearTimeout(game.timer)
   game.since = Date.now()
+  const clockId = game.clockId = (game.clockId || 0) + 1
   game.timer = setTimeout(() => {
+    if (games.get(jid) !== game || game.clockId !== clockId) return
+    if (Date.now() - game.since < game.time[side]) return arm(sock, jid, g, save)
     game.time[side] = 0
-    const bare = game.chess.board().flat().filter(p => p?.color === other).length === 1
-    finish(sock, jid, g, save, bare ? null : game[other], bare ? 'timeout against a bare king' : 'timeout').catch(console.error)
+    const draw = game.chess.isInsufficientMaterial()
+    finish(sock, jid, g, save, draw ? null : game[other], draw ? 'timeout against insufficient material' : 'timeout').catch(console.error)
   }, game.time[side])
+}
+
+export function clockExpired(game, now = Date.now()) {
+  const side = game.chess.turn()
+  return now - game.since >= game.time[side]
 }
 
 // returns true when the message was part of a chess game
@@ -131,6 +144,39 @@ export async function chessMessage({ sock, jid, g, user, target, text, save, tid
   if (word === '.ranks') {
     const rows = Object.entries(g.chess || {}).sort((a, b) => b[1].pts - a[1].pts).slice(0, 10)
     return post(rows.length ? '♟️ Chess ranks\n' + rows.map(([u, s], i) => `${i + 1}. ${tag(u)} ${s.pts} pts · ${title(s.pts)}${s.fan ? ` · 🔮${s.fan}` : ''} (${s.w}W ${s.d}D ${s.l}L)`).join('\n') : 'No games yet.', rows.map(r => r[0])).then(m => { const old = boards.get(jid); boards.set(jid, m?.key); remove(old); return true })
+  }
+  if (word === '.chess' && text.toLowerCase().trim() === '.chess stop') {
+    if (!game) return say('There is no game or challenge to stop.')
+    if (game.from !== user) return say('Only the person who started this game can stop it.')
+    clearTimeout(game.timer)
+    games.delete(jid)
+    remove(game.board)
+    remove(game.menu)
+    remove(game.prompt)
+    return say('♟️ Game stopped by its initiator.')
+  }
+  if (game?.chess && clockExpired(game)) {
+    const side = game.chess.turn(), other = side === 'w' ? 'b' : 'w'
+    game.time[side] = 0
+    const draw = game.chess.isInsufficientMaterial()
+    await finish(sock, jid, g, save, draw ? null : game[other], draw ? 'timeout against insufficient material' : 'timeout')
+    return true
+  }
+  if (word === '.p') {
+    if (!game?.chess) return say('There is no active chess game.')
+    if (![game.w, game.b].includes(user)) return say('Only the players can set a premove.')
+    const request = text.trim().slice(2).trim()
+    game.premoves ??= {}
+    if (request.toLowerCase() === 'undo') {
+      if (!game.premoves[user]) return say('You have no premove to undo.')
+      delete game.premoves[user]
+      return say('Premove cancelled.')
+    }
+    if (!MOVE.test(request)) return say('Use .p <move> or .p undo')
+    if (user === game[game.chess.turn()]) return say('It’s your turn. Send your move normally; .p is for your next turn.')
+    game.premoves[user] = request
+    tidy()
+    return say(`Premove set: ${request}`)
   }
   if (word === '.chess') {
     if (game && (game.chess || Date.now() - game.made < 120000)) return say('A game or challenge is already open here.')
@@ -192,15 +238,41 @@ export async function chessMessage({ sock, jid, g, user, target, text, save, tid
     setTimeout(() => remove(notice?.key), 5000)
     return true
   }
+  delete game.premoves?.[user]
   game.time[side] = Math.max(left, 0) + game.inc
   game.last = move
   game.offer = null
   if (game.chess.isCheckmate()) await finish(sock, jid, g, save, user, 'checkmate')
   else if (game.chess.isDraw()) await finish(sock, jid, g, save, null, 'rule')
   else {
-    arm(sock, jid, g, save)
-    await show(sock, jid, game, `${move.san}${game.chess.inCheck() ? ' check!' : ''}${opening(game.chess.history()) ? ` · ${opening(game.chess.history())}` : ''}`)
-    if (games.get(jid) === game && game.chess.turn() !== side) arm(sock, jid, g, save) // upload time is not charged
+    let note = move.san
+    let lastMover = user
+    const premoveUser = game.chess.turn() === 'w' ? game.w : game.b
+    const premove = game.premoves?.[premoveUser]
+    if (premove) {
+      delete game.premoves[premoveUser]
+      const premoveSide = game.chess.turn()
+      const automatic = tryMove(game.chess, premove)
+      if (automatic) {
+        game.time[premoveSide] += game.inc
+        game.last = automatic
+        game.offer = null
+        note += ` · ${tag(premoveUser)} premove: ${automatic.san}`
+        lastMover = premoveUser
+      } else note += ` · ${tag(premoveUser)}’s premove (${premove}) was illegal and cleared`
+    }
+    if (lastMover !== user && game.chess.isCheckmate()) {
+      await finish(sock, jid, g, save, lastMover, 'checkmate')
+      return true
+    }
+    if (lastMover !== user && game.chess.isDraw()) {
+      await finish(sock, jid, g, save, null, 'rule')
+      return true
+    }
+    clearTimeout(game.timer)
+    game.clockId = (game.clockId || 0) + 1
+    await show(sock, jid, game, `${note}${game.chess.inCheck() ? ' check!' : ''}${opening(game.chess.history()) ? ` · ${opening(game.chess.history())}` : ''}`)
+    if (games.get(jid) === game) arm(sock, jid, g, save)
   }
   return true
 }

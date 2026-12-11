@@ -8,6 +8,14 @@ Enter your number, then on your phone: WhatsApp > Linked devices > Link a device
 `.daily on` posts the puzzle after 8am Lagos time. Puzzles are Lichess, rated 2500+; the first one takes longer. Images are saved in `library/`.
 Keep the `auth/` folder private: it is your login.
 
+## Media and moderation
+Use `.sss` on an image or video (or reply to one with `.sss`), then reply to the bot's prompt with audio. The bot uses a six-second audio clip: images become sound stickers, while videos are muted and returned with the new audio overlay. The request expires after five minutes.
+
+To limit command spam, members have a 15-second cooldown on general bot commands and banter replies. Chess moves and game controls are exempt so games remain playable.
+
+## Chess
+Games are played in the group using `chess.js` for legal moves. During the other player's turn, set one pending move with `.p <move>`; it runs automatically if legal when your turn starts. A new `.p <move>` replaces your pending move, and `.p undo` cancels it. Puzzles come from Lichess, and finished games include Lichess analysis/review links. The player who started a game or challenge can stop it with `.chess stop`.
+
 ## Test in a browser
     npm run sim     # then open http://localhost:3000 (no WhatsApp needed)
 

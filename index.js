@@ -18,6 +18,8 @@ const P = '.', TZ = 'Africa/Lagos', DAILY_HOUR = 8
 const run = promisify(execFile)
 const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
+const sssPending = new Map(), commandCooldowns = new Map()
+const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu'])
 let db = {}
 try { db = JSON.parse(await fs.readFile(DATA, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }
 let writing = Promise.resolve()
@@ -58,26 +60,56 @@ async function ffconvert(buf, args, ext) {
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 }
 
-const MENU = `*Commands*
-.s  image/video to sticker (send as caption or reply)
-.ss  sound sticker: video with .ss, or reply to a voice note with a photo captioned .ss
-.note  video to round video note
-.toimg  (reply) sticker to image
-.poll Question | A | B
-.puzzle [date]  .solution [date]  .library
-.answer Qxf7+  solve today’s puzzle (first move)
-.top  this week’s leaderboard  (.top last)
-.chess @name  play a game (.resign .draw .rematch)
-.predict @player  back a side in a live game
-.ranks  chess points
-.profile [@name]  .replay
-.roast @name  .noroast (opt out, send again to opt back in)
-Start with “bot”, reply to me or tag me to talk
-*Group admins*
-.tagall  .roast on|off  .welcome on|off  .daily on|off  .del (bot’s own messages)`
-const MOD_MENU = `*Moderation*
-.kick .ban .unban .warn .resetwarn .promote .demote  (reply or @tag)
-.mute .unmute  .del (anyone’s message)  .antilink on|off`
+async function sssVideo(video, audio) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sss-'))
+  const input = path.join(dir, 'video'), sound = path.join(dir, 'audio'), out = path.join(dir, 'out.mp4')
+  try {
+    await Promise.all([fs.writeFile(input, video), fs.writeFile(sound, audio)])
+    await run(ffmpeg, [
+      '-y', '-i', input, '-i', sound,
+      '-map', '0:v:0', '-map', '1:a:0', '-t', '6',
+      '-vf', 'tpad=stop_mode=clone:stop_duration=6',
+      '-af', 'apad,atrim=duration=6',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30',
+      '-c:a', 'aac', '-b:a', '96k', '-pix_fmt', 'yuv420p',
+      '-movflags', '+faststart', out
+    ], { timeout: 60000 })
+    return await fs.readFile(out)
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
+}
+
+const MENU = `*BOT MENU*
+
+*Chat & media*
+.sss — send/reply to an image or video, then reply to the bot with audio
+.s — image/video to sticker
+.ss — video sound sticker, or reply to audio with a photo
+.note — video note
+.toimg — reply to a still sticker
+.poll Question | Option 1 | Option 2
+
+*Chess*
+.chess @name — challenge
+Reply with a time-control number, then .accept or .decline
+.chess stop — stop a game/challenge you started
+.resign · .draw · .rematch · .predict @player
+.p <move> — set your next-turn premove; .p undo cancels it
+.ranks · .profile [@name] · .replay
+
+*Puzzles*
+.puzzle [date] · .solution [date] · .library
+.answer Qxf7+ — solve today’s puzzle
+.top — this week’s scores (.top last)
+
+*Chat*
+.roast @name · .noroast — toggle your roast opt-out
+Start with “bot”, reply to the bot, or tag it to chat.
+`
+const MOD_MENU = `*GROUP ADMIN COMMANDS*
+.kick · .ban · .unban · .warn · .resetwarn · .promote · .demote (reply or @tag)
+.antilink on|off · .welcome on|off · .daily on|off
+.tagall · .roast on|off
+.del — delete a message (reply to it)`
 
 const cache = new Map()
 async function groupInfo(sock, jid) {
@@ -94,18 +126,21 @@ async function handle(sock, msg, forced) {
   const text = forced || (content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || content?.videoMessage?.caption || '').trim()
   const inGroup = jid.endsWith('@g.us')
   const sender = { id: msg.key.participant || jid, phoneNumber: msg.key.participantAlt }
-  const ctx = (content?.extendedTextMessage || content?.imageMessage || content?.videoMessage)?.contextInfo
+  const ctx = (content?.extendedTextMessage || content?.imageMessage || content?.videoMessage || content?.audioMessage)?.contextInfo
   const reply = t => sock.sendMessage(jid, { text: t }, { quoted: msg })
 
   if (!inGroup && !msg.key.fromMe) return
   const chessy = inGroup && (MOVE.test(text) || /^[1-6]$/.test(text))
   const me = { id: sock.user.id, lid: sock.user.lid }
+  const waitingSss = [...sssPending.values()].find(p => p.jid === jid && p.promptId === ctx?.stanzaId && p.expiresAt > Date.now())
+  const sssAudioReply = Boolean(waitingSss && content?.audioMessage)
   const talking = inGroup && !forced && text && !sent.has(msg.key.id) && (/^bot\b/i.test(text) || sent.has(ctx?.stanzaId) || ctx?.mentionedJid?.some(j => same(j, me)))
   if (inGroup && text && !text.startsWith(P) && !forced && !sent.has(msg.key.id)) remember(jid, msg.pushName || 'someone', text)
-  if (!talking && !chessy && !text.startsWith(P) && !/(https?:\/\/|wa\.me\/|chat\.whatsapp\.com)/i.test(text)) return
+  if (!talking && !chessy && !sssAudioReply && !text.startsWith(P) && !/(https?:\/\/|wa\.me\/|chat\.whatsapp\.com)/i.test(text)) return
   const meta = inGroup ? await groupInfo(sock, jid) : null
   if (meta) learn(meta.participants)
   const find = who => meta?.participants.find(p => same(p, who))
+  const user = inGroup ? find(sender)?.id || sender.id : sender.id
   const isAdmin = Boolean(find(sender)?.admin) || msg.key.fromMe
   const botAdmin = Boolean(find({ id: sock.user.id, lid: sock.user.lid })?.admin)
   const g = inGroup ? group(jid) : null
@@ -113,13 +148,43 @@ async function handle(sock, msg, forced) {
   if (g?.antilink && !isAdmin && botAdmin && /(https?:\/\/|chat\.whatsapp\.com|wa\.me\/)/i.test(text))
     return sock.sendMessage(jid, { delete: msg.key })
   if (inGroup) {
-    const user = find(sender)?.id || sender.id
     // never treat the bot itself as the target when someone is replying to it
     const other = ctx?.mentionedJid?.find(j => !same(j, me)) || (sent.has(ctx?.stanzaId) ? undefined : ctx?.participant)
     const boss = msg.key.fromMe || isProtected(user) || isProtected(sender.phoneNumber)
     if (!botAdmin && /^\.(chess|antilink)\b/i.test(text) && !warned.has(jid)) {
       warned.add(jid)
       await sock.sendMessage(jid, { text: '⚠️ I’m not a group admin, so I can’t delete your commands and moves. Make me admin to keep the chat clean.' })
+    }
+    if (text.startsWith(P)) {
+      const command = text.slice(1).toLowerCase().split(/\s+/)[0]
+      if (LIMITED_COMMANDS.has(command) && !msg.key.fromMe) {
+        const key = `${jid}:${user}`, now = Date.now()
+        if (now - (commandCooldowns.get(key) || 0) < 15000) return
+        commandCooldowns.set(key, now)
+        if (commandCooldowns.size > 5000) commandCooldowns.delete(commandCooldowns.keys().next().value)
+      }
+    }
+    if (sssAudioReply) {
+      if (!same(waitingSss.user, sender)) return reply('Only the person who requested this can add the audio.')
+      const audioMessage = content.audioMessage
+      if ([msg.message].some(m => m?.viewOnceMessage || m?.viewOnceMessageV2 || m?.viewOnceMessageV2Extension) || audioMessage.viewOnce)
+        return reply('I don’t convert view-once media.')
+      if (Number(audioMessage.fileLength) > 16_000_000 || Number(audioMessage.seconds) > 60)
+        return reply('Audio must be under 16 MB and 60 seconds.')
+      sssPending.delete(waitingSss.key)
+      const audio = await downloadMediaMessage({ key: msg.key, message: content }, 'buffer', {})
+      const sixSecondAudio = await ffconvert(audio, [
+        '-vn', '-t', '6', '-af', 'apad,atrim=duration=6',
+        '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'
+      ], 'ogg')
+      if (waitingSss.video) {
+        return sock.sendMessage(jid, {
+          video: await sssVideo(waitingSss.visual, audio),
+          mimetype: 'video/mp4',
+          caption: '🔊 6-second sound overlay'
+        })
+      }
+      return sendSoundSticker(sock, jid, await toSticker(waitingSss.visual, false), sixSecondAudio, false)
     }
     if (await chessMessage({ sock, jid, g, user, target: other && find(other)?.id, text, save,
       tidy: () => { if (botAdmin || msg.key.fromMe) sock.sendMessage(jid, { delete: msg.key }).catch(() => {}) } })) return
@@ -161,7 +226,10 @@ async function handle(sock, msg, forced) {
       const quoted = sent.has(ctx?.stanzaId) ? `(yours) ${sent.get(ctx.stanzaId)}` : theirs && !g.noroast?.[find(ctx.participant)?.id] ? `(another member's) ${theirs.slice(0, 500)}` : ''
       const answer = await aiReply({ jid, user, name: msg.pushName || 'Player', text, quoted, facts, boss, gentle: g.roastOff || g.noroast?.[user] })
       if (!answer) return
-      if (answer.text) await reply(answer.text)
+      if (answer.text) {
+        remember(jid, 'Bot', answer.text)
+        await reply(answer.text)
+      }
       if (answer.cmd) await handle(sock, msg, answer.cmd)
       return
     }
@@ -188,6 +256,33 @@ async function handle(sock, msg, forced) {
     if (!st || st.isAnimated) return reply('Reply to a still sticker.')
     const buf = await downloadMediaMessage({ key: msg.key, message: { stickerMessage: st } }, 'buffer', {})
     return sock.sendMessage(jid, { image: await ffconvert(buf, [], 'png') })
+  }
+  if (cmd === 'sss') {
+    const quoted = normalizeMessageContent(ctx?.quotedMessage)
+    const own = content?.imageMessage || content?.videoMessage ? content : quoted
+    const visual = own?.imageMessage || own?.videoMessage
+    const raw = own === content ? msg.message : ctx?.quotedMessage
+    if (!visual) return reply('Send or reply to an image/video with .sss.')
+    if (raw?.viewOnceMessage || raw?.viewOnceMessageV2 || raw?.viewOnceMessageV2Extension || visual.viewOnce)
+      return reply('I don’t convert view-once media.')
+    if (Number(visual.fileLength) > 16_000_000 || Number(visual.seconds) > 60)
+      return reply('Media must be under 16 MB and 60 seconds.')
+    const mediaKey = own === content ? msg.key : {
+      remoteJid: jid,
+      id: ctx.stanzaId,
+      participant: ctx.participant || sender.id,
+      fromMe: same(ctx.participant, me)
+    }
+    const visualBuffer = await downloadMediaMessage({ key: mediaKey, message: own }, 'buffer', {})
+    const key = `${jid}:${user}`
+    const prompt = await reply('Reply to this message with the audio you want. I’ll use exactly 6 seconds.')
+    for (const [k, p] of sssPending) if (p.expiresAt <= Date.now()) sssPending.delete(k)
+    if (sssPending.size >= 25) sssPending.delete(sssPending.keys().next().value)
+    sssPending.set(key, {
+      key, jid, user, promptId: prompt?.key?.id, visual: visualBuffer,
+      video: Boolean(own.videoMessage), expiresAt: Date.now() + 5 * 60_000
+    })
+    return
   }
   if (cmd === 'ss') {
     const quoted = normalizeMessageContent(ctx?.quotedMessage)
@@ -248,13 +343,13 @@ async function handle(sock, msg, forced) {
     return sock.sendMessage(jid, { text: `@${user.split('@')[0]} ${result}`, mentions: [user] })
   }
 
-  const adminCmds = ['kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'mute', 'unmute', 'del', 'tagall', 'antilink', 'welcome', 'daily']
+  const adminCmds = ['kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily']
   if (!adminCmds.includes(cmd)) return
   if (!inGroup) return reply('Groups only.')
   if (!isAdmin) return reply('Admins only.')
 
   // these need the bot to be a group admin; everything else works without it
-  const needsBotAdmin = ['kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'mute', 'unmute', 'antilink']
+  const needsBotAdmin = ['kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'antilink']
   if (!botAdmin && needsBotAdmin.includes(cmd)) return reply('That only works when I’m a group admin.')
 
   if (['antilink', 'welcome', 'daily'].includes(cmd)) {
@@ -262,7 +357,6 @@ async function handle(sock, msg, forced) {
     g[cmd] = arg === 'on'; await save(); return reply(`${cmd}: ${arg}`)
   }
   if (cmd === 'tagall') return sock.sendMessage(jid, { text: meta.participants.map(p => '@' + p.id.split('@')[0]).join(' '), mentions: meta.participants.map(p => p.id) })
-  if (cmd === 'mute' || cmd === 'unmute') return sock.groupSettingUpdate(jid, cmd === 'mute' ? 'announcement' : 'not_announcement')
 
   const mine = who => same(who, { id: sock.user.id, lid: sock.user.lid })
   if (cmd === 'del') {
