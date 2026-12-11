@@ -68,10 +68,10 @@ export async function aiReply({ jid, user, name, text, quoted, facts, gentle, bo
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST', signal: AbortSignal.timeout(20000),
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: 150, temperature: 0.9, messages: [{ role: 'system', content: `${SYSTEM}\n${mood}` }, { role: 'user', content: `Recent chat:\n${(recent.get(jid) || []).join('\n')}\n\nStats: ${facts}\nMessage they replied to: ${quoted || 'none'}\n${name} says: ${text}` }] })
+      body: JSON.stringify({ model, max_tokens: 150, temperature: 0.9, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'system', content: `${SYSTEM}\n${mood}` }, { role: 'user', content: `Recent chat:\n${(recent.get(jid) || []).join('\n')}\n\nStats: ${facts}\nMessage they replied to: ${quoted || 'none'}\n${name} says: ${text}` }] })
     })
     if (!res.ok) throw new Error(`AI ${res.status}: ${(await res.text()).slice(0, 200)}`)
-    out = (await res.json()).choices[0].message.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim() || out
+    out = ((await res.json()).choices?.[0]?.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim() || out
   } catch (e) { console.error(e.message) }
   const cmd = out.match(/\[RUN (\.(chess|rematch|ranks|top|puzzle|profile|replay|menu))\b[^\]]*\]/i)?.[1].toLowerCase()
   out = out.replace(/\[RUN[^\]]*\]/gi, '').trim()
