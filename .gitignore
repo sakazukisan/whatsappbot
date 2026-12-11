@@ -1,0 +1,5 @@
+node_modules/
+auth/
+library/
+data*.json
+.env
