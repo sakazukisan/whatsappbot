@@ -330,7 +330,12 @@ async function start() {
     if (connection === 'close') {
       online = false
       if (lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) reconnect()
-      else console.log('Logged out. Delete the auth folder and restart.')
+      else {
+        // a dead login can't be reused: wipe it and start pairing again
+        console.log('Logged out. Clearing the old login, a new pairing code is coming...')
+        await fs.rm('auth', { recursive: true, force: true }).catch(e => console.error(e.message))
+        wait = 3000; reconnect()
+      }
     }
   })
   const s = sock
