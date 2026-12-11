@@ -62,13 +62,14 @@ export async function aiReply({ jid, user, name, text, quoted, facts, gentle, bo
   if (Date.now() - (last.get(user) || 0) < 10000) return null
   last.set(user, Date.now())
   const { AI_API_KEY: key, AI_MODEL: model, AI_BASE_URL: base = 'https://integrate.api.nvidia.com/v1' } = process.env
+  const think = process.env.AI_THINK !== '0' // reasoning on by default; set AI_THINK=0 to turn off
   const mood = boss ? 'This user IS the boss: answer straight and respectfully, no mockery.' : gentle ? 'This user opted out of roasts: be friendly, no mockery.' : ''
   let out = boss || gentle ? 'I’m here. Send .menu to see what I can do.' : pick(FALLBACK)
   if (key && model) try {
     const res = await fetch(`${base}/chat/completions`, {
-      method: 'POST', signal: AbortSignal.timeout(20000),
+      method: 'POST', signal: AbortSignal.timeout(45000),
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: 150, temperature: 0.9, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: 'system', content: `${SYSTEM}\n${mood}` }, { role: 'user', content: `Recent chat:\n${(recent.get(jid) || []).join('\n')}\n\nStats: ${facts}\nMessage they replied to: ${quoted || 'none'}\n${name} says: ${text}` }] })
+      body: JSON.stringify({ model, max_tokens: think ? 2048 : 150, temperature: 0.9, chat_template_kwargs: { enable_thinking: think }, messages: [{ role: 'system', content: `${SYSTEM}\n${mood}` }, { role: 'user', content: `Recent chat:\n${(recent.get(jid) || []).join('\n')}\n\nStats: ${facts}\nMessage they replied to: ${quoted || 'none'}\n${name} says: ${text}` }] })
     })
     if (!res.ok) throw new Error(`AI ${res.status}: ${(await res.text()).slice(0, 200)}`)
     out = ((await res.json()).choices?.[0]?.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim() || out
