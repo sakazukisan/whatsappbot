@@ -61,8 +61,8 @@ test('a late move flags the player instead of being accepted', async () => {
     now += 60_001
     assert.equal(await chessMessage({ ...options, user: 'white', text: 'e4' }), true)
     const finalBoard = sent.filter(message => message.image).at(-1)
-    assert.match(finalBoard.caption, /wins by timeout/)
-    assert.doesNotMatch(finalBoard.caption, /Review:/)
+    assert.match(finalBoard.caption, /victorious by timeout/)
+    assert.doesNotMatch(finalBoard.caption, /To study the contest:/)
   } finally {
     Date.now = originalNow
   }
@@ -89,26 +89,26 @@ test('one premove per player can be undone, replaced, and auto-played', async ()
 
     await chessMessage({ ...options, user: 'black', text: '.p e5' })
     await chessMessage({ ...options, user: 'black', text: '.p undo' })
-    assert.ok(sent.some(message => message.text === 'Premove cancelled.'))
+    assert.ok(sent.some(message => message.text === 'Your advance move is withdrawn.'))
 
     await chessMessage({ ...options, user: 'white', text: 'e4' })
-    assert.doesNotMatch(sent.filter(message => message.image).at(-1).caption, /premove: e5/)
+    assert.doesNotMatch(sent.filter(message => message.image).at(-1).caption, /had declared: e5/)
 
     await chessMessage({ ...options, user: 'white', text: '.p Nf3' })
     await chessMessage({ ...options, user: 'black', text: 'e5' })
-    assert.match(sent.filter(message => message.image).at(-1).caption, /@white premove: Nf3/)
+    assert.match(sent.filter(message => message.image).at(-1).caption, /@white had declared: Nf3/)
 
     await chessMessage({ ...options, user: 'white', text: '.p Bc4' })
     await chessMessage({ ...options, user: 'white', text: '.p d4' })
     await chessMessage({ ...options, user: 'black', text: 'Nc6' })
-    assert.match(sent.filter(message => message.image).at(-1).caption, /@white premove: d4/)
+    assert.match(sent.filter(message => message.image).at(-1).caption, /@white had declared: d4/)
 
     await chessMessage({ ...options, user: 'black', text: 'Nf6' })
     assert.match(sent.filter(message => message.image).at(-1).caption, /^Nf6/)
 
     await chessMessage({ ...options, user: 'black', text: '.p c4' })
     await chessMessage({ ...options, user: 'white', text: 'c4' })
-    assert.match(sent.filter(message => message.image).at(-1).caption, /premove \(c4\) was illegal and cleared/)
+    assert.match(sent.filter(message => message.image).at(-1).caption, /advance move \(c4\) was not permitted/)
     await chessMessage({ ...options, user: 'black', text: 'd5' })
     assert.match(sent.filter(message => message.image).at(-1).caption, /^d5/)
   } finally {

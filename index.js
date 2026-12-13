@@ -25,6 +25,8 @@ const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
 const sssPending = new Map(), commandCooldowns = new Map()
 let activeDownloads = 0
+const GROUPS_ONLY = 'That diversion is reserved for groups.'
+const textOf = m => { const c = normalizeMessageContent(m.message); return (c?.conversation || c?.extendedTextMessage?.text || c?.imageMessage?.caption || c?.videoMessage?.caption || '').trim() }
 const DM_ALLOWED = (process.env.DM_ALLOWED || '').split(/[\s,]+/).map(n => n.replace(/\D/g, '')).filter(Boolean)
 const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3', 'vn'])
 const COMMANDS = new Set([...LIMITED_COMMANDS, 'flip', 'dice', '8ball', 'choose', 'calc', 'ping', 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
@@ -54,14 +56,14 @@ export async function toSticker(buf, video, secs = STICKER_SECONDS) {
       const res = await fs.readFile(out)
       if (res.length <= (video ? 500_000 : 100_000)) return res
     }
-    throw new Error('Too large for a sticker, try a shorter clip')
+    throw new Error('Too large for a sticker, I fear. Pray try a shorter clip.')
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 }
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ })
 async function sendPuzzle(sock, jid, date) {
   const p = await read(date)
-  await sock.sendMessage(jid, { image: await fs.readFile(`library/${date}.png`), caption: `♟️ Lichess puzzle ${p.rating} (${date})\n${p.color} to move. ${date === today() ? 'Send BOT ANSWER <move>. Solution tomorrow.' : `Answer: BOT SOLUTION ${date}`}` })
+  await sock.sendMessage(jid, { image: await fs.readFile(`library/${date}.png`), caption: `♟️ A Lichess puzzle, rated ${p.rating} (${date})\nIt falls to ${p.color} to move. ${date === today() ? 'Pray send BOT ANSWER <move>. The solution shall be revealed on the morrow.' : `For the answer: BOT SOLUTION ${date}`}` })
 }
 
 async function ffconvert(buf, args, ext) {
@@ -98,53 +100,53 @@ async function sssVideo(video, audio, secs = STICKER_SECONDS) {
 }
 
 const MENU = `╭━━━━━━━━━━━━━━━━━━╮
-   🤖  *BOT MENU*
+   🎩  *BILL OF FARE*
 ╰━━━━━━━━━━━━━━━━━━╯
-_Start every message with_ *BOT*
+_Pray begin every missive with_ *BOT*
 
-🎬 *MEDIA*
-▸ *BOT DOWNLOAD* <link> — Reels, Shorts, TikTok & more (max ${MAX_VIDEO_MB} MB)
-   _or just_ *BOT* <link>
-▸ *BOT PLAY* <song> — get a song as MP3
-▸ *BOT VN* <text> — I send it as a voice note _(e.g._ *BOT VN fr: bonjour*_)_
-▸ *BOT MP3* [0:10-0:40] — audio from a video or voice note _(reply to it)_
-▸ *BOT NOTE* — video note _(reply to a video)_
+🎬 *PICTURES & MUSIC*
+▸ *BOT DOWNLOAD* <link> — I fetch moving pictures from Reels, Shorts, TikTok and the like (not above ${MAX_VIDEO_MB} MB)
+   _or merely_ *BOT* <link>
+▸ *BOT PLAY* <song> — a melody, delivered as MP3
+▸ *BOT VN* <text> — I recite it aloud _(e.g._ *BOT VN fr: bonjour*_)_
+▸ *BOT MP3* [0:10-0:40] — draw the sound from a video or voice note _(reply to it)_
+▸ *BOT NOTE* — a round video missive _(reply to a video)_
 
 🎨 *STICKERS*
-▸ *BOT S* — image/video to sticker
-▸ *BOT SS* [0:30-0:40] — video sound sticker
-▸ *BOT SSS* — picture/video + your audio, first 10 s
-▸ *BOT SSS* <song> 0:30-0:40 — I fetch the song, range optional
-▸ *BOT TOIMG* — still sticker back to image
-▸ *BOT POLL* Question | A | B
+▸ *BOT S* — fashion a sticker from a picture or video
+▸ *BOT SS* [0:30-0:40] — a sticker that sings, from a video
+▸ *BOT SSS* — your picture or video wed to your own audio, first 10 seconds
+▸ *BOT SSS* <song> 0:30-0:40 — I procure the song myself; the passage is optional
+▸ *BOT TOIMG* — restore a still sticker to a picture
+▸ *BOT POLL* Question | A | B — put a matter to the vote
 
-🎲 *FUN*
+🎲 *DIVERSIONS*
 ▸ *BOT FLIP* · *BOT DICE* [2d6]
-▸ *BOT 8BALL* <question>
+▸ *BOT 8BALL* <question> — consult the oracle
 ▸ *BOT CHOOSE* a | b | c
 ▸ *BOT CALC* (12+8)*3 · *BOT PING*
-▸ *BOT ROAST* @name · *BOT NOROAST* — roast opt-out
+▸ *BOT ROAST* @name · *BOT NOROAST* — to be spared my wit
 
 ♟️ *CHESS*
-▸ *BOT CHESS* @name — challenge, then *BOT ACCEPT* / *BOT DECLINE*
-▸ *BOT CHESS STOP* — cancel your game or challenge
+▸ *BOT CHESS* @name — issue a challenge, then *BOT ACCEPT* / *BOT DECLINE*
+▸ *BOT CHESS STOP* — call off your game or challenge
 ▸ *BOT RESIGN* · *BOT DRAW* · *BOT REMATCH*
-▸ *BOT P* <move> — premove · *BOT PREDICT* @player
+▸ *BOT P* <move> — declare a move in advance · *BOT PREDICT* @player
 ▸ *BOT RANKS* · *BOT PROFILE* [@name] · *BOT REPLAY*
 
 🧩 *PUZZLES*
 ▸ *BOT PUZZLE* [date] · *BOT SOLUTION* [date]
 ▸ *BOT ANSWER* Qxf7+ · *BOT LIBRARY*
-▸ *BOT TOP* [last] — weekly scores
+▸ *BOT TOP* [last] — the week’s honours
 
-💬 _Chat with me:_ *BOT* <anything>
+💬 _To converse with me:_ *BOT* <whatever you please>
 `
 const MOD_MENU = `━━━━━━━━━━━━━━━━━━━━
-🛡️ *GROUP ADMIN*
+🛡️ *FOR THE ADMINS*
 ▸ *BOT KICK* · *BAN* · *UNBAN* · *WARN* · *RESETWARN* · *PROMOTE* · *DEMOTE* _(reply or @tag)_
 ▸ *BOT ANTILINK* · *WELCOME* · *DAILY* on|off
 ▸ *BOT ROAST* on|off · *BOT TAGALL*
-▸ *BOT DEL* — delete a message _(reply to it)_`
+▸ *BOT DEL* — strike out a message _(reply to it)_`
 
 const cache = new Map()
 async function groupInfo(sock, jid) {
@@ -163,7 +165,7 @@ async function handle(sock, msg, forced) {
       return sock.sendMessage(msg.key.remoteJid, {
         video: await sssVideo(visual, ogg, clip.length),
         mimetype: 'video/mp4',
-        caption: `🔊 ${Math.round(clip.length)}-second sound overlay`
+        caption: `🔊 Set to sound, for ${Math.round(clip.length)} seconds`
       })
     }
     return sendSoundSticker(sock, msg.key.remoteJid, await toSticker(visual, false), ogg, false)
@@ -208,7 +210,7 @@ async function handle(sock, msg, forced) {
     const boss = msg.key.fromMe || isProtected(user) || isProtected(sender.phoneNumber)
     if (!botAdmin && /^(chess|antilink)\b/i.test(text) && !warned.has(jid)) {
       warned.add(jid)
-      await sock.sendMessage(jid, { text: '⚠️ I’m not a group admin, so I can’t delete your commands and moves. Make me admin to keep the chat clean.' })
+      await sock.sendMessage(jid, { text: '⚠️ I have not been appointed an admin, and so cannot clear away your commands and moves. Pray appoint me, that the parlour may be kept tidy.' })
     }
     if ((LIMITED_COMMANDS.has(commandWord) || directDownload) && !msg.key.fromMe) {
       const key = `${jid}:${user}`, now = Date.now()
@@ -217,12 +219,12 @@ async function handle(sock, msg, forced) {
       if (commandCooldowns.size > 5000) commandCooldowns.delete(commandCooldowns.keys().next().value)
     }
     if (sssAudioReply) {
-      if (!same(waitingSss.user, sender)) return reply('Only the person who requested this can add the audio.')
+      if (!same(waitingSss.user, sender)) return reply('Only the person who made this request may furnish the audio.')
       const audioMessage = content.audioMessage
       if ([msg.message].some(m => m?.viewOnceMessage || m?.viewOnceMessageV2 || m?.viewOnceMessageV2Extension) || audioMessage.viewOnce)
-        return reply('I don’t convert view-once media.')
+        return reply('I must decline to convert media meant to be viewed but once.')
       if (Number(audioMessage.fileLength) > 25_000_000 || Number(audioMessage.seconds) > 1800)
-        return reply('Audio must be under 25 MB and 30 minutes.')
+        return reply('The audio must not exceed 25 MB nor 30 minutes.')
       // the user may name the part of the song in the caption, e.g. BOT 0:30-0:40; otherwise the first seconds are used
       const own = parseClip(text, STICKER_SECONDS)
       if (own.error) return reply(own.error)
@@ -239,27 +241,27 @@ async function handle(sock, msg, forced) {
     if (word === 'noroast') {
       const off = (g.noroast ??= {})
       off[user] = !off[user]; await save()
-      return reply(off[user] ? 'Fine. You’re safe from me.' : 'Back on the menu 😈')
+      return reply(off[user] ? 'Very well. You are safe from my wit.' : 'You are restored to the bill of fare.')
     }
     if (word === 'roast') {
       if (['on', 'off'].includes(option)) {
-        if (!isAdmin) return reply('Admins only.')
-        g.roastOff = option === 'off'; await save(); return reply(`roast: ${option}`)
+        if (!isAdmin) return reply('That privilege is reserved for the admins.')
+        g.roastOff = option === 'off'; await save(); return reply(`Raillery is henceforth ${option}.`)
       }
-      if (g.roastOff) return reply('Roasting is off here.')
+      if (g.roastOff) return reply('Raillery is forbidden in this parlour.')
       const t = (other && find(other)?.id) || user
       if (!boss && (isProtected(t) || namesBoss(text))) return reply(backfire())
-      if (isProtected(t)) return reply('I don’t roast the boss. Not even for the boss.')
-      if (g.noroast?.[t]) return reply('They opted out.')
+      if (isProtected(t)) return reply('I do not mock the master. Not even at the master’s own request.')
+      if (g.noroast?.[t]) return reply('That party has begged to be excused.')
       return sock.sendMessage(jid, { text: roastLine('@' + t.split('@')[0]), mentions: [t] })
     }
     if (word === 'profile') {
       const t = (other && find(other)?.id) || user, s = g.chess?.[t]
-      return sock.sendMessage(jid, { text: s ? `👤 @${t.split('@')[0]}\n${s.pts} pts · ${s.w}W ${s.d}D ${s.l}L · streak ${s.streak || 0}\n${s.ach?.join('\n') || 'No achievements yet'}` : 'No games yet.', mentions: [t] })
+      return sock.sendMessage(jid, { text: s ? `👤 The record of @${t.split('@')[0]}\n${s.pts} points · ${s.w} won, ${s.d} drawn, ${s.l} lost · streak ${s.streak || 0}\n${s.ach?.join('\n') || 'No honours as yet'}` : 'No games have yet been played.', mentions: [t] })
     }
     if (word === 'replay') {
-      if (!g.replay) return reply('No finished game yet.')
-      return sock.sendMessage(jid, { video: await replayVideo(g.replay), gifPlayback: true, caption: 'Last game' })
+      if (!g.replay) return reply('No game has yet been concluded.')
+      return sock.sendMessage(jid, { video: await replayVideo(g.replay), gifPlayback: true, caption: 'The most recent contest' })
     }
     if (talking) {
       const aimed = other && isProtected(find(other)?.id || other)
@@ -282,13 +284,29 @@ async function handle(sock, msg, forced) {
   }
   const [cmd, arg] = text.toLowerCase().split(/\s+/)
 
+  if (!inGroup) {
+    // chess and roasting need a group: say so instead of staying silent
+    if (CHESS_COMMANDS.has(cmd) || ['roast', 'noroast', 'profile', 'replay'].includes(cmd)) return reply(GROUPS_ONLY)
+    // anything else that isn't a command is conversation
+    if (!forced && !isCommand && !sent.has(msg.key.id)) {
+      const q = normalizeMessageContent(ctx?.quotedMessage)
+      const quoted = sent.has(ctx?.stanzaId) ? `(yours) ${sent.get(ctx.stanzaId)}` : q?.conversation || q?.extendedTextMessage?.text
+      const boss = msg.key.fromMe || isProtected(user) || isProtected(sender.phoneNumber)
+      if (text) remember(jid, msg.pushName || 'someone', text)
+      const answer = await aiReply({ jid, user, name: msg.pushName || 'Player', text: text || 'bot', quoted, facts: 'this is a private chat', boss, noWait: true })
+      if (!answer?.text) return
+      remember(jid, 'Bot', answer.text)
+      return reply(answer.text)
+    }
+  }
+
   if (cmd === 'download' || directDownload) {
     const url = directDownload ? text : text.slice(cmd.length).trim()
-    if (activeDownloads >= 2) return reply('Downloads are busy. Try again shortly.')
+    if (activeDownloads >= 2) return reply('My errand boys are presently engaged. Pray try again shortly.')
     activeDownloads++
     try {
       const video = await downloadVideo(url)
-      return sock.sendMessage(jid, { video, mimetype: 'video/mp4', caption: 'Downloaded video' })
+      return sock.sendMessage(jid, { video, mimetype: 'video/mp4', caption: 'Your moving picture, as requested.' })
     } catch (error) {
       if (error instanceof DownloadError) return reply(error.message)
       throw error
@@ -298,12 +316,12 @@ async function handle(sock, msg, forced) {
   }
 
   if (cmd === 'play') {
-    if (activeDownloads >= 2) return reply('Downloads are busy. Try again shortly.')
+    if (activeDownloads >= 2) return reply('My errand boys are presently engaged. Pray try again shortly.')
     activeDownloads++
     try {
       const song = await downloadSong(text.slice(cmd.length))
       await sock.sendMessage(jid, { audio: song.audio, mimetype: 'audio/mpeg', fileName: `${song.title}.mp3` }, { quoted: msg })
-      return sock.sendMessage(jid, { text: `🎵 ${song.title}\nWant a sticker with it? Send a photo or video with BOT SSS ${song.title.slice(0, 40)} 0:30-0:40` })
+      return sock.sendMessage(jid, { text: `🎵 ${song.title}\nWould you care for a sticker to accompany it? Send a picture or video with BOT SSS ${song.title.slice(0, 40)} 0:30-0:40` })
     } catch (error) {
       if (error instanceof DownloadError) return reply(error.message)
       throw error
@@ -315,16 +333,16 @@ async function handle(sock, msg, forced) {
       const ogg = await ffconvert(await speak(words, lang), ['-vn', '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'], 'ogg')
       return sock.sendMessage(jid, { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { quoted: msg })
     } catch (error) {
-      return reply(error.message.startsWith('Tell me') || error.message.startsWith('That is') || error.message.startsWith('The voice') ? error.message : 'I could not make that voice note.')
+      return reply(error.message.startsWith('Pray tell') || error.message.startsWith('That is') || error.message.startsWith('The voice') ? error.message : 'Alas, I could not record that voice note.')
     }
   }
   if (cmd === 'mp3') {
     const raw = ctx?.quotedMessage || msg.message
     const inner = normalizeMessageContent(raw)
     const media = inner?.videoMessage || inner?.audioMessage
-    if (!media) return reply('Reply to a video or voice note with BOT MP3. Add a range to cut it, e.g. BOT MP3 0:10-0:40.')
-    if (raw.viewOnceMessage || raw.viewOnceMessageV2 || raw.viewOnceMessageV2Extension || media.viewOnce) return reply('I don’t convert view-once media.')
-    if (Number(media.fileLength) > 25_000_000 || media.seconds > 1800) return reply('Max 25 MB / 30 minutes.')
+    if (!media) return reply('Pray reply to a video or voice note with BOT MP3. Add a span to trim it, e.g. BOT MP3 0:10-0:40.')
+    if (raw.viewOnceMessage || raw.viewOnceMessageV2 || raw.viewOnceMessageV2Extension || media.viewOnce) return reply('I must decline to convert media meant to be viewed but once.')
+    if (Number(media.fileLength) > 25_000_000 || media.seconds > 1800) return reply('Not above 25 MB or 30 minutes, if you please.')
     const range = parseClip(text.slice(cmd.length), 600)
     if (range.error) return reply(range.error)
     const buf = await downloadMediaMessage({ key: msg.key, message: inner }, 'buffer', {})
@@ -332,17 +350,17 @@ async function handle(sock, msg, forced) {
     const out = await ffconvert(buf, ['-vn', ...cut, '-c:a', 'libmp3lame', '-b:a', '128k'], 'mp3')
     return sock.sendMessage(jid, { audio: out, mimetype: 'audio/mpeg', fileName: 'audio.mp3' }, { quoted: msg })
   }
-  if (cmd === 'flip') return reply(`🪙 ${flip()}`)
+  if (cmd === 'flip') return reply(`🪙 The coin declares: ${flip()}`)
   if (cmd === 'dice') return reply(dice(arg))
-  if (cmd === '8ball') return reply(text.slice(cmd.length).trim() ? `🎱 ${eightBall()}` : 'Ask a question, e.g. BOT 8BALL will I win?')
+  if (cmd === '8ball') return reply(text.slice(cmd.length).trim() ? `🎱 ${eightBall()}` : 'Pray pose a question, e.g. BOT 8BALL shall I prevail?')
   if (cmd === 'choose') {
     const pick = choose(text.slice(cmd.length))
-    return reply(pick ? `🤔 I pick: ${pick}` : 'Give me options, e.g. BOT CHOOSE pizza | rice | burger')
+    return reply(pick ? `🤔 I am inclined toward: ${pick}` : 'Pray furnish me with choices, e.g. BOT CHOOSE tea | coffee | cocoa')
   }
   if (cmd === 'calc') {
-    try { return reply(`🧮 ${calc(text.slice(cmd.length))}`) } catch { return reply('I can’t work that out. Try BOT CALC (12+8)*3') }
+    try { return reply(`🧮 ${calc(text.slice(cmd.length))}`) } catch { return reply('That sum defeats me. Pray try BOT CALC (12+8)*3') }
   }
-  if (cmd === 'ping') return reply(`🏓 pong · up ${Math.floor(process.uptime() / 3600)}h ${Math.floor(process.uptime() / 60) % 60}m`)
+  if (cmd === 'ping') return reply(`🏓 Present! I have been at my post ${Math.floor(process.uptime() / 3600)} hours and ${Math.floor(process.uptime() / 60) % 60} minutes.`)
 
   // moderation is listed only where the bot can actually do it
   // keep only the newest copy of long panels
@@ -355,12 +373,12 @@ async function handle(sock, msg, forced) {
 
   if (cmd === 'poll') {
     const [name, ...values] = text.slice(cmd.length).trim().split('|').map(x => x.trim()).filter(Boolean)
-    if (values.length < 2 || values.length > 12) return reply('Use BOT POLL Question | A | B')
+    if (values.length < 2 || values.length > 12) return reply('Pray use BOT POLL Question | A | B')
     return sock.sendMessage(jid, { poll: { name, values, selectableCount: 1 } })
   }
   if (cmd === 'toimg') {
     const st = normalizeMessageContent(ctx?.quotedMessage)?.stickerMessage
-    if (!st || st.isAnimated) return reply('Reply to a still sticker.')
+    if (!st || st.isAnimated) return reply('Pray reply to a still sticker.')
     const buf = await downloadMediaMessage({ key: msg.key, message: { stickerMessage: st } }, 'buffer', {})
     return sock.sendMessage(jid, { image: await ffconvert(buf, [], 'png') })
   }
@@ -369,11 +387,11 @@ async function handle(sock, msg, forced) {
     const own = content?.imageMessage || content?.videoMessage ? content : quoted
     const visual = own?.imageMessage || own?.videoMessage
     const raw = own === content ? msg.message : ctx?.quotedMessage
-    if (!visual) return reply('Send or reply to an image/video with BOT SSS.')
+    if (!visual) return reply('Pray send, or reply to, a picture or video with BOT SSS.')
     if (raw?.viewOnceMessage || raw?.viewOnceMessageV2 || raw?.viewOnceMessageV2Extension || visual.viewOnce)
-      return reply('I don’t convert view-once media.')
+      return reply('I must decline to convert media meant to be viewed but once.')
     if (Number(visual.fileLength) > 16_000_000 || Number(visual.seconds) > 60)
-      return reply('Media must be under 16 MB and 60 seconds.')
+      return reply('The media must not exceed 16 MB nor 60 seconds.')
     const mediaKey = own === content ? msg.key : {
       remoteJid: jid,
       id: ctx.stanzaId,
@@ -386,7 +404,7 @@ async function handle(sock, msg, forced) {
     const asked = parseClip(text.slice(cmd.length), STICKER_SECONDS)
     if (asked.error) return reply(asked.error)
     if (asked.query) {
-      if (activeDownloads >= 2) return reply('Downloads are busy. Try again shortly.')
+      if (activeDownloads >= 2) return reply('My errand boys are presently engaged. Pray try again shortly.')
       activeDownloads++
       try {
         const song = await downloadSong(asked.query)
@@ -396,7 +414,7 @@ async function handle(sock, msg, forced) {
         throw error
       } finally { activeDownloads-- }
     }
-    const prompt = await reply(`Reply to this message with audio captioned BOT (any length, I take the first ${asked.length} seconds). To pick a part, caption it like BOT 0:30-0:40. Or use BOT SSS <song name>.`)
+    const prompt = await reply(`Pray reply to this message with audio captioned BOT (of any length; I shall take the first ${asked.length} seconds). To choose a passage, caption it thus: BOT 0:30-0:40. Or use BOT SSS <song name>.`)
     for (const [k, p] of sssPending) if (p.expiresAt <= Date.now()) sssPending.delete(k)
     if (sssPending.size >= 25) sssPending.delete(sssPending.keys().next().value)
     sssPending.set(key, {
@@ -411,9 +429,9 @@ async function handle(sock, msg, forced) {
     const visual = own?.imageMessage || own?.videoMessage
     const sound = own?.videoMessage ? own : quoted?.audioMessage ? quoted : null
     const hidden = [msg.message, ctx?.quotedMessage].some(m => m?.viewOnceMessage || m?.viewOnceMessageV2 || m?.viewOnceMessageV2Extension)
-    if (hidden || visual?.viewOnce || quoted?.audioMessage?.viewOnce) return reply('I don’t convert view-once media.')
-    if (!visual || !sound) return reply('Send a video with BOT SS, or reply to a voice note with a photo captioned BOT SS.')
-    if ([visual, sound.audioMessage].some(m => Number(m?.fileLength) > 25_000_000 || m?.seconds > 1800)) return reply('Max 25 MB / 30 minutes.')
+    if (hidden || visual?.viewOnce || quoted?.audioMessage?.viewOnce) return reply('I must decline to convert media meant to be viewed but once.')
+    if (!visual || !sound) return reply('Pray send a video with BOT SS, or reply to a voice note with a picture captioned BOT SS.')
+    if ([visual, sound.audioMessage].some(m => Number(m?.fileLength) > 25_000_000 || m?.seconds > 1800)) return reply('Not above 25 MB or 30 minutes, if you please.')
     const clip = parseClip(text.slice(cmd.length), STICKER_SECONDS)
     if (clip.error) return reply(clip.error)
     const get = message => downloadMediaMessage({ key: msg.key, message }, 'buffer', {})
@@ -427,37 +445,37 @@ async function handle(sock, msg, forced) {
     const inner = normalizeMessageContent(raw)
     const media = inner?.imageMessage || inner?.videoMessage
     if (raw.viewOnceMessage || raw.viewOnceMessageV2 || raw.viewOnceMessageV2Extension || media?.viewOnce)
-      return reply('I don’t convert view-once media.')
-    if (!media) return reply('Send or reply to an image or video.')
-    if (Number(media.fileLength) > 16_000_000 || media.seconds > 60) return reply('Max 16 MB / 60 seconds.')
+      return reply('I must decline to convert media meant to be viewed but once.')
+    if (!media) return reply('Pray send, or reply to, a picture or video.')
+    if (Number(media.fileLength) > 16_000_000 || media.seconds > 60) return reply('Not above 16 MB or 60 seconds, if you please.')
     const buf = await downloadMediaMessage({ key: msg.key, message: inner }, 'buffer', {})
-    if (cmd === 'note') return inner.videoMessage ? sock.sendMessage(jid, { video: buf, ptv: true }) : reply('That needs a video.')
+    if (cmd === 'note') return inner.videoMessage ? sock.sendMessage(jid, { video: buf, ptv: true }) : reply('That, I fear, requires a video.')
     return sock.sendMessage(jid, { sticker: await toSticker(buf, Boolean(inner.videoMessage)) })
   }
 
   if (cmd === 'puzzle') {
     const date = arg || await daily(today())
-    if (!(await library()).includes(date)) return reply('Not in the library. Try BOT LIBRARY')
+    if (!(await library()).includes(date)) return reply('No such volume in my library. Pray consult BOT LIBRARY')
     return sendPuzzle(sock, jid, date)
   }
-  if (cmd === 'library') return panel({ text: (await library()).slice(-30).join('\n') || 'Empty. Send BOT PUZZLE first.' })
+  if (cmd === 'library') return panel({ text: (await library()).slice(-30).join('\n') || 'The shelves are bare. Pray send BOT PUZZLE first.' })
   if (cmd === 'solution') {
     const all = await library(), date = arg || all.filter(d => d < today()).at(-1)
-    if (date === today()) return reply('Today’s solution unlocks tomorrow.')
-    if (!all.includes(date)) return reply('Not in the library.')
+    if (date === today()) return reply('Today’s solution shall be unsealed on the morrow.')
+    if (!all.includes(date)) return reply('No such volume in my library.')
     return reply((await read(date)).solution)
   }
 
   if (cmd === 'answer' || cmd === 'top') {
-    if (!inGroup) return reply('Groups only.')
+    if (!inGroup) return reply(GROUPS_ONLY)
     if (cmd === 'top') {
       const rows = top(g, weekOf(today(), arg === 'last' ? 1 : 0))
-      if (!rows.length) return reply('No points yet.')
-      return panel({ text: '🏆 Puzzle leaderboard\n' + rows.map(([u, n], i) => `${i + 1}. @${u.split('@')[0]}: ${n}`).join('\n'), mentions: rows.map(r => r[0]) })
+      if (!rows.length) return reply('No honours have yet been won.')
+      return panel({ text: '🏆 The Puzzle Roll of Honour\n' + rows.map(([u, n], i) => `${i + 1}. @${u.split('@')[0]}: ${n}`).join('\n'), mentions: rows.map(r => r[0]) })
     }
     const guess = text.split(/\s+/)[1], date = today()
-    if (!guess) return reply('Use BOT ANSWER <move>, e.g. BOT ANSWER Qxf7+')
-    if (!(await library()).includes(date)) return reply('Send BOT PUZZLE first.')
+    if (!guess) return reply('Pray use BOT ANSWER <move>, e.g. BOT ANSWER Qxf7+')
+    if (!(await library()).includes(date)) return reply('Pray send BOT PUZZLE first.')
     const user = find(sender)?.id || sender.id
     const result = submit(g, user, guess, (await read(date)).solution, date)
     await save()
@@ -468,43 +486,43 @@ async function handle(sock, msg, forced) {
 
   const adminCmds = ['kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily']
   if (!adminCmds.includes(cmd)) return
-  if (!inGroup) return reply('Groups only.')
-  if (!isAdmin) return reply('Admins only.')
+  if (!inGroup) return reply(GROUPS_ONLY)
+  if (!isAdmin) return reply('That privilege is reserved for the admins.')
 
   // these need the bot to be a group admin; everything else works without it
   const needsBotAdmin = ['kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'antilink']
-  if (!botAdmin && needsBotAdmin.includes(cmd)) return reply('That only works when I’m a group admin.')
+  if (!botAdmin && needsBotAdmin.includes(cmd)) return reply('I can only do that once appointed an admin of the group.')
 
   if (['antilink', 'welcome', 'daily'].includes(cmd)) {
-    if (!['on', 'off'].includes(arg)) return reply(`Use BOT ${cmd.toUpperCase()} ON|OFF`)
-    g[cmd] = arg === 'on'; await save(); return reply(`${cmd}: ${arg}`)
+    if (!['on', 'off'].includes(arg)) return reply(`Pray use BOT ${cmd.toUpperCase()} ON|OFF`)
+    g[cmd] = arg === 'on'; await save(); return reply(`${cmd} is henceforth ${arg}.`)
   }
   if (cmd === 'tagall') return sock.sendMessage(jid, { text: meta.participants.map(p => '@' + p.id.split('@')[0]).join(' '), mentions: meta.participants.map(p => p.id) })
 
   const mine = who => same(who, { id: sock.user.id, lid: sock.user.lid })
   if (cmd === 'del') {
-    if (!ctx?.stanzaId) return reply('Reply to the message to delete.')
+    if (!ctx?.stanzaId) return reply('Pray reply to the message you wish struck out.')
     const own = mine(ctx.participant)
-    if (!own && !botAdmin) return reply('Without admin I can only delete my own messages.')
+    if (!own && !botAdmin) return reply('Without an admin’s authority I may strike out only my own messages.')
     return sock.sendMessage(jid, { delete: { remoteJid: jid, id: ctx.stanzaId, participant: ctx.participant, fromMe: own } })
   }
   const targetId = ctx?.mentionedJid?.[0] || ctx?.participant
-  if (!targetId) return reply('Reply to or @tag someone.')
+  if (!targetId) return reply('Pray reply to, or @tag, the person in question.')
   const member = find(targetId), target = member || { id: targetId }
-  if (cmd === 'unban') { g.banned = g.banned.filter(b => !same(target, b)); await save(); return reply('Unbanned.') }
-  if (cmd === 'resetwarn') { delete g.warns[target.id]; await save(); return reply('Warnings cleared.') }
+  if (cmd === 'unban') { g.banned = g.banned.filter(b => !same(target, b)); await save(); return reply('The banishment is lifted.') }
+  if (cmd === 'resetwarn') { delete g.warns[target.id]; await save(); return reply('The slate is wiped clean.') }
   if (['kick', 'ban', 'warn', 'demote'].includes(cmd) && (member?.admin || same(target, { id: sock.user.id, lid: sock.user.lid })))
-    if (cmd !== 'demote' || member?.admin === 'superadmin') return reply('I won’t do that to an admin.')
+    if (cmd !== 'demote' || member?.admin === 'superadmin') return reply('I shall not do that to an admin.')
   if (cmd === 'promote' || cmd === 'demote') return sock.groupParticipantsUpdate(jid, [target.id], cmd)
   if (cmd === 'warn') {
     const n = g.warns[target.id] = (g.warns[target.id] || 0) + 1
     await save()
-    if (n < 3) return reply(`Warning ${n}/3`)
+    if (n < 3) return reply(`A caution, number ${n} of 3.`)
     delete g.warns[target.id]; await save()
   }
   if (cmd === 'ban') { g.banned.push(...ids(target)); await save() }
   if (member) await sock.groupParticipantsUpdate(jid, [member.id], 'remove')
-  return reply(cmd === 'ban' ? 'Banned.' : 'Removed.')
+  return reply(cmd === 'ban' ? 'Banished.' : 'Shown the door.')
 }
 
 let phone = (process.env.PAIR_NUMBER || '').replace(/\D/g, '')
@@ -557,13 +575,15 @@ async function start() {
   })
   const s = sock
   s.ev.on('messages.upsert', async ({ messages, type }) => {
+    // one line per BOT message (never its contents), so the deploy logs show whether it arrived
+    for (const m of messages) if (BOT_PREFIX.test(textOf(m))) console.log(`BOT message received: ${m.key.remoteJid?.endsWith('@g.us') ? 'group' : 'private'} chat, from this account: ${Boolean(m.key.fromMe)}, type: ${type}`)
     if (type !== 'notify') return
     for (const m of messages) {
       if (!m.message) continue
       try { await handle(s, m) } catch (e) {
         console.error(e)
         const t = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || m.message.videoMessage?.caption || m.message.audioMessage?.caption
-        if (t && BOT_PREFIX.test(t)) await s.sendMessage(m.key.remoteJid, { text: 'That failed, try again.' }).catch(() => {})
+        if (t && BOT_PREFIX.test(t)) await s.sendMessage(m.key.remoteJid, { text: 'Alas, that failed. Pray try again.' }).catch(() => {})
       }
     }
   })
@@ -576,7 +596,7 @@ async function start() {
       const [pid] = ids(p)
       try {
         if (g.banned.some(b => same(p, b))) await s.groupParticipantsUpdate(id, [pid], 'remove')
-        else if (g.welcome) await s.sendMessage(id, { text: `Welcome @${pid.split('@')[0]} 👋`, mentions: [pid] })
+        else if (g.welcome) await s.sendMessage(id, { text: `A most hearty welcome, @${pid.split('@')[0]} 🎩`, mentions: [pid] })
       } catch (e) { console.error(e) }
     }
   })

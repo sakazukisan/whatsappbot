@@ -22,13 +22,13 @@ export function chunks(text, size = 180) {
 }
 
 export async function speak(text, lang = 'en') {
-  if (!text) throw new Error('Tell me what to say, e.g. BOT VN good morning everyone')
-  if (text.length > MAX_CHARS) throw new Error(`That is too long for a voice note (max ${MAX_CHARS} characters).`)
+  if (!text) throw new Error('Pray tell me what to say, e.g. BOT VN good morning everyone')
+  if (text.length > MAX_CHARS) throw new Error(`That is far too long to recite (not above ${MAX_CHARS} characters).`)
   const parts = []
   for (const piece of chunks(text)) {
     const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(lang)}&q=${encodeURIComponent(piece)}`
     const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(15000) })
-    if (!res.ok) throw new Error('The voice service is not available right now. Try again later.')
+    if (!res.ok) throw new Error('The voice service is indisposed at present. Pray try again later.')
     parts.push(Buffer.from(await res.arrayBuffer()))
   }
   return Buffer.concat(parts)

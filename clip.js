@@ -14,7 +14,7 @@ export function parseClip(input = '', maxLength) {
   let query = text
   if (m) {
     start = seconds(m[1]); end = seconds(m[2])
-    if (end <= start) return { error: 'The clip end must be after its start, e.g. 0:30-0:40.' }
+    if (end <= start) return { error: 'A passage must end after it begins, e.g. 0:30-0:40.' }
     query = text.replace(m[0], ' ')
   } else if ((m = text.match(START))) {
     start = seconds(m[1]); query = text.replace(m[0], ' ')

@@ -22,18 +22,18 @@ export class DownloadError extends Error {}
 
 export function validateDownloadUrl(input) {
   if (typeof input !== 'string' || input.length > 2048) {
-    throw new DownloadError('Send one public video link from a supported site.')
+    throw new DownloadError('Pray send a single public video link from a site I am acquainted with.')
   }
 
   let url
   try { url = new URL(input.trim().replace(/[.,!?;]+$/, '')) } catch {
-    throw new DownloadError('That does not look like a valid video link.')
+    throw new DownloadError('That does not appear to be a proper video link.')
   }
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) {
-    throw new DownloadError('Only public HTTP(S) video links are supported.')
+    throw new DownloadError('I can attend only to public HTTP(S) video links.')
   }
   if (!SUPPORTED_HOSTS.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
-    throw new DownloadError('That site is not supported. Try a public Instagram Reel, YouTube Short, or another supported video link.')
+    throw new DownloadError('I am not acquainted with that establishment. Pray try a public Instagram Reel, YouTube Short, or another link I can serve.')
   }
   return url.href
 }
@@ -57,24 +57,22 @@ export async function downloadVideo(input) {
     }, { timeout: 900_000 })
 
     const files = (await fs.readdir(dir)).filter(name => name.startsWith('video.'))
-    if (files.length !== 1) throw new DownloadError('No downloadable MP4 video was found at that link.')
+    if (files.length !== 1) throw new DownloadError('I found no MP4 video to be had at that address.')
     const file = path.join(dir, files[0])
     const { size } = await fs.stat(file)
-    if (size > MAX_BYTES) throw new DownloadError(`That video is over the ${MAX_VIDEO_MB} MB download limit.`)
+    if (size > MAX_BYTES) throw new DownloadError(`That video exceeds my limit of ${MAX_VIDEO_MB} MB.`)
     return await fs.readFile(file)
   } catch (error) {
     if (error instanceof DownloadError) throw error
     const stderr = String(error.stderr || '')
     const output = `${error.message || ''}\n${stderr}`
     if (/filesize|max-filesize|file is larger/i.test(output)) {
-      throw new DownloadError(`That video is over the ${MAX_VIDEO_MB} MB download limit.`)
+      throw new DownloadError(`That video exceeds my limit of ${MAX_VIDEO_MB} MB.`)
     }
     const ytError = stderr.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('ERROR:')).at(-1)
     const reason = ytError?.replace(/^ERROR:\s*/, '').replace(/https?:\/\/\S+/gi, '[link]').slice(0, 240)
     console.error('Video download failed:', reason || error.message)
-    throw new DownloadError(reason
-      ? `Video download failed: ${reason}`
-      : 'Could not download that video. It may be private, unsupported, or temporarily unavailable.')
+    throw new DownloadError('Alas, I could not fetch that video. It may be private, unsuitable, or indisposed for the moment.')
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
@@ -86,8 +84,8 @@ const SONG_MAX_SECONDS = 20 * 60
 // Finds a song on YouTube by name (or takes a supported link) and returns it as an MP3.
 export async function downloadSong(input) {
   const query = String(input || '').replace(/\s+/g, ' ').trim()
-  if (!query) throw new DownloadError('Tell me the song, e.g. BOT PLAY Blinding Lights.')
-  if (query.length > 150) throw new DownloadError('That song name is too long.')
+  if (!query) throw new DownloadError('Pray name the song, e.g. BOT PLAY Blinding Lights.')
+  if (query.length > 150) throw new DownloadError('That title is excessively long.')
   const target = /^https?:\/\//i.test(query) ? validateDownloadUrl(query) : `ytsearch1:${query}`
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'song-'))
   try {
@@ -110,9 +108,9 @@ export async function downloadSong(input) {
 
     const files = await fs.readdir(dir)
     const mp3 = files.find(name => name.endsWith('.mp3'))
-    if (!mp3) throw new DownloadError('I could not find a song that fits (max 20 minutes).')
+    if (!mp3) throw new DownloadError('I could find no suitable song (none above 20 minutes).')
     const audio = await fs.readFile(path.join(dir, mp3))
-    if (audio.length > SONG_MAX_BYTES) throw new DownloadError('That song is too big to send.')
+    if (audio.length > SONG_MAX_BYTES) throw new DownloadError('That song is too weighty to send.')
     let title = query
     try { title = JSON.parse(await fs.readFile(path.join(dir, 'song.info.json'), 'utf8')).title || query } catch {}
     return { audio, title: title.slice(0, 120) }
@@ -122,7 +120,7 @@ export async function downloadSong(input) {
     const ytError = stderr.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('ERROR:')).at(-1)
     const reason = ytError?.replace(/^ERROR:\s*/, '').replace(/https?:\/\/\S+/gi, '[link]').slice(0, 240)
     console.error('Song download failed:', reason || error.message)
-    throw new DownloadError(reason ? `Song download failed: ${reason}` : 'Could not get that song. Try a different name.')
+    throw new DownloadError('Alas, I could not procure that song. Pray try another title.')
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }

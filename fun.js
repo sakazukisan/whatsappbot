@@ -1,8 +1,8 @@
 // Small, dependency-free helpers for the fun commands.
 const pick = list => list[Math.floor(Math.random() * list.length)]
 
-const BALL = ['Yes, no cap.', 'Without a doubt.', 'Signs point to yes.', 'Bet on it.', 'Ask me later.', 'Cannot predict that now.',
-  'Don’t count on it.', 'My sources say no.', 'Very doubtful.', 'Nah.', 'Skill issue, so no.', 'Aura says yes.']
+const BALL = ['Yes, indubitably.', 'Without the slightest doubt.', 'The omens are favourable.', 'You may stake your inheritance upon it.', 'Enquire of me later.', 'I cannot foretell that at present.',
+  'I should not count upon it.', 'My informants say no.', 'Exceedingly doubtful.', 'By no means.', 'Your talents being what they are, no.', 'The very air about you says yes.']
 
 export const flip = () => pick(['Heads', 'Tails'])
 export const eightBall = () => pick(BALL)
