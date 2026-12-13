@@ -62,11 +62,17 @@ export async function downloadVideo(input) {
     return await fs.readFile(file)
   } catch (error) {
     if (error instanceof DownloadError) throw error
-    if (/filesize|max-filesize|file is larger/i.test(`${error.message}\n${error.stderr || ''}`)) {
+    const stderr = String(error.stderr || '')
+    const output = `${error.message || ''}\n${stderr}`
+    if (/filesize|max-filesize|file is larger/i.test(output)) {
       throw new DownloadError('That video is over the 64 MB download limit.')
     }
-    console.error('Video download failed:', error.message)
-    throw new DownloadError('Could not download that video. It may be private, unsupported, or temporarily unavailable.')
+    const ytError = stderr.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('ERROR:')).at(-1)
+    const reason = ytError?.replace(/^ERROR:\s*/, '').replace(/https?:\/\/\S+/gi, '[link]').slice(0, 240)
+    console.error('Video download failed:', reason || error.message)
+    throw new DownloadError(reason
+      ? `Video download failed: ${reason}`
+      : 'Could not download that video. It may be private, unsupported, or temporarily unavailable.')
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
