@@ -25,6 +25,7 @@ const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
 const sssPending = new Map(), commandCooldowns = new Map()
 let activeDownloads = 0
+const DM_ALLOWED = (process.env.DM_ALLOWED || '').split(/[\s,]+/).map(n => n.replace(/\D/g, '')).filter(Boolean)
 const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3', 'vn'])
 const COMMANDS = new Set([...LIMITED_COMMANDS, 'flip', 'dice', '8ball', 'choose', 'calc', 'ping', 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
 const CHESS_COMMANDS = new Set(['chess', 'ranks', 'rematch', 'p', 'accept', 'decline', 'predict', 'resign', 'draw'])
@@ -178,7 +179,8 @@ async function handle(sock, msg, forced) {
   const ctx = (content?.extendedTextMessage || content?.imageMessage || content?.videoMessage || content?.audioMessage)?.contextInfo
   const reply = t => sock.sendMessage(jid, { text: t }, { quoted: msg })
 
-  if (!inGroup && !msg.key.fromMe) return
+  // private chats: only the owner (this account, the boss numbers, or DM_ALLOWED numbers) may use the bot
+  if (!inGroup && !msg.key.fromMe && ![jid, msg.key.remoteJidAlt, sender.id, sender.phoneNumber].some(j => j && (isProtected(j) || DM_ALLOWED.includes(String(j).split('@')[0].split(':')[0].replace(/\D/g, ''))))) return
   if (!prefixed && (!inGroup || !group(jid).antilink)) return
   const chessy = inGroup && (MOVE.test(text) || /^[1-6]$/.test(text))
   const me = { id: sock.user.id, lid: sock.user.lid }
