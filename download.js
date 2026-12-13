@@ -4,8 +4,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-// video download cap: DOWNLOAD_MAX_MB (default 64). WhatsApp itself refuses files over 2 GB and the bot holds the whole file in memory, so it is clamped to 1900.
-export const MAX_VIDEO_MB = Math.min(Math.max(Number(process.env.DOWNLOAD_MAX_MB) || 64, 1), 1900)
+// video download cap: DOWNLOAD_MAX_MB (default 1980 = 1.98 GB). WhatsApp refuses files over 2 GB, so it is clamped to 1980. The bot holds the whole file in memory, so lower it if the service runs out of RAM.
+export const MAX_VIDEO_MB = Math.min(Math.max(Number(process.env.DOWNLOAD_MAX_MB) || 1980, 1), 1980)
 const MAX_BYTES = MAX_VIDEO_MB * 1_000_000
 const SUPPORTED_HOSTS = [
   'instagram.com',
@@ -54,7 +54,7 @@ export async function downloadVideo(input) {
       jsRuntimes: 'node',
       remoteComponents: 'ejs:github',
       output
-    }, { timeout: 180_000 })
+    }, { timeout: 900_000 })
 
     const files = (await fs.readdir(dir)).filter(name => name.startsWith('video.'))
     if (files.length !== 1) throw new DownloadError('No downloadable MP4 video was found at that link.')

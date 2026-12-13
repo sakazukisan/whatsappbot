@@ -14,6 +14,7 @@ import { chessMessage, MOVE, gameFacts, replayVideo } from './chessgame.js'
 import { learn, isProtected, namesBoss, backfire, roastLine, aiReply, remember } from './banter.js'
 import { downloadVideo, downloadSong, DownloadError, MAX_VIDEO_MB } from './download.js'
 import { parseClip } from './clip.js'
+import { parseVoice, speak } from './tts.js'
 import { flip, eightBall, dice, choose, calc } from './fun.js'
 import path from 'node:path'
 
@@ -24,7 +25,7 @@ const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
 const sssPending = new Map(), commandCooldowns = new Map()
 let activeDownloads = 0
-const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3'])
+const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3', 'vn'])
 const COMMANDS = new Set([...LIMITED_COMMANDS, 'flip', 'dice', '8ball', 'choose', 'calc', 'ping', 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
 const CHESS_COMMANDS = new Set(['chess', 'ranks', 'rematch', 'p', 'accept', 'decline', 'predict', 'resign', 'draw'])
 let db = {}
@@ -104,6 +105,7 @@ _Start every message with_ *BOT*
 ▸ *BOT DOWNLOAD* <link> — Reels, Shorts, TikTok & more (max ${MAX_VIDEO_MB} MB)
    _or just_ *BOT* <link>
 ▸ *BOT PLAY* <song> — get a song as MP3
+▸ *BOT VN* <text> — I send it as a voice note _(e.g._ *BOT VN fr: bonjour*_)_
 ▸ *BOT MP3* [0:10-0:40] — audio from a video or voice note _(reply to it)_
 ▸ *BOT NOTE* — video note _(reply to a video)_
 
@@ -304,6 +306,15 @@ async function handle(sock, msg, forced) {
       if (error instanceof DownloadError) return reply(error.message)
       throw error
     } finally { activeDownloads-- }
+  }
+  if (cmd === 'vn') {
+    const { lang, text: words } = parseVoice(text.slice(cmd.length))
+    try {
+      const ogg = await ffconvert(await speak(words, lang), ['-vn', '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'], 'ogg')
+      return sock.sendMessage(jid, { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { quoted: msg })
+    } catch (error) {
+      return reply(error.message.startsWith('Tell me') || error.message.startsWith('That is') || error.message.startsWith('The voice') ? error.message : 'I could not make that voice note.')
+    }
   }
   if (cmd === 'mp3') {
     const raw = ctx?.quotedMessage || msg.message
