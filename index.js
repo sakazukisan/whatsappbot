@@ -34,8 +34,8 @@ const group = id => (db[id] ??= { banned: [], warns: {}, antilink: false, welcom
 const ids = p => (typeof p === 'string' ? [p] : [p?.id, p?.lid, p?.phoneNumber]).filter(Boolean).map(jidNormalizedUser)
 const same = (a, b) => ids(a).some(x => ids(b).includes(x))
 
-// max length of animated/sound stickers in seconds (env STICKER_SECONDS, default 20)
-const STICKER_SECONDS = Math.min(Math.max(Number(process.env.STICKER_SECONDS) || 20, 1), 30)
+// max length of animated/sound stickers in seconds (env STICKER_SECONDS, default 10)
+const STICKER_SECONDS = Math.min(Math.max(Number(process.env.STICKER_SECONDS) || 10, 1), 30)
 
 export async function toSticker(buf, video) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 's-'))
