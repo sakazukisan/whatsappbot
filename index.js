@@ -12,7 +12,9 @@ import { daily, library, read } from './puzzles.js'
 import { submit, top, weekOf } from './game.js'
 import { chessMessage, MOVE, gameFacts, replayVideo } from './chessgame.js'
 import { learn, isProtected, namesBoss, backfire, roastLine, aiReply, remember } from './banter.js'
-import { downloadVideo, DownloadError } from './download.js'
+import { downloadVideo, downloadSong, DownloadError } from './download.js'
+import { parseClip } from './clip.js'
+import { flip, eightBall, dice, choose, calc } from './fun.js'
 import path from 'node:path'
 
 const BOT_PREFIX = /^bot\b\s*/i
@@ -22,8 +24,8 @@ const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
 const sssPending = new Map(), commandCooldowns = new Map()
 let activeDownloads = 0
-const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download'])
-const COMMANDS = new Set([...LIMITED_COMMANDS, 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
+const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3'])
+const COMMANDS = new Set([...LIMITED_COMMANDS, 'flip', 'dice', '8ball', 'choose', 'calc', 'ping', 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
 const CHESS_COMMANDS = new Set(['chess', 'ranks', 'rematch', 'p', 'accept', 'decline', 'predict', 'resign', 'draw'])
 let db = {}
 try { db = JSON.parse(await fs.readFile(DATA, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }
@@ -37,7 +39,7 @@ const same = (a, b) => ids(a).some(x => ids(b).includes(x))
 // max length of animated/sound stickers in seconds (env STICKER_SECONDS, default 10)
 const STICKER_SECONDS = Math.min(Math.max(Number(process.env.STICKER_SECONDS) || 10, 1), 30)
 
-export async function toSticker(buf, video) {
+export async function toSticker(buf, video, secs = STICKER_SECONDS) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 's-'))
   const input = path.join(dir, 'in'), out = path.join(dir, 'out.webp')
   try {
@@ -46,7 +48,7 @@ export async function toSticker(buf, video) {
     // longer clips need a lower frame rate as well as lower quality to stay under the size limit
     for (const [q, fps] of video ? [[60, 12], [40, 10], [25, 8], [15, 8], [8, 6], [5, 5]] : [[60], [35], [15], [5]]) {
       const vf = `${video ? `fps=${fps},` : ''}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
-      await run(ffmpeg, ['-y', '-i', input, ...(video ? ['-t', String(STICKER_SECONDS), '-loop', '0'] : ['-frames:v', '1']), '-an', '-vf', vf, '-c:v', 'libwebp', '-q:v', String(q), out], { timeout: 120000 })
+      await run(ffmpeg, ['-y', '-i', input, ...(video ? ['-t', String(secs), '-loop', '0'] : ['-frames:v', '1']), '-an', '-vf', vf, '-c:v', 'libwebp', '-q:v', String(q), out], { timeout: 120000 })
       const res = await fs.readFile(out)
       if (res.length <= (video ? 500_000 : 100_000)) return res
     }
@@ -69,16 +71,22 @@ async function ffconvert(buf, args, ext) {
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 }
 
-async function sssVideo(video, audio) {
+// cuts [start, start+length) out of any audio and returns it as a padded opus file
+const clipAudio = (buf, { start, length }) => ffconvert(buf, [
+  '-vn', '-ss', String(start), '-t', String(length), '-af', `apad,atrim=duration=${length}`,
+  '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'
+], 'ogg')
+
+async function sssVideo(video, audio, secs = STICKER_SECONDS) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sss-'))
   const input = path.join(dir, 'video'), sound = path.join(dir, 'audio'), out = path.join(dir, 'out.mp4')
   try {
     await Promise.all([fs.writeFile(input, video), fs.writeFile(sound, audio)])
     await run(ffmpeg, [
       '-y', '-i', input, '-i', sound,
-      '-map', '0:v:0', '-map', '1:a:0', '-t', String(STICKER_SECONDS),
-      '-vf', `tpad=stop_mode=clone:stop_duration=${STICKER_SECONDS}`,
-      '-af', `apad,atrim=duration=${STICKER_SECONDS}`,
+      '-map', '0:v:0', '-map', '1:a:0', '-t', String(secs),
+      '-vf', `tpad=stop_mode=clone:stop_duration=${secs}`,
+      '-af', `apad,atrim=duration=${secs}`,
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30',
       '-c:a', 'aac', '-b:a', '96k', '-pix_fmt', 'yuv420p',
       '-movflags', '+faststart', out
@@ -90,13 +98,20 @@ async function sssVideo(video, audio) {
 const MENU = `*BOT MENU*
 
 *Chat & media*
-BOT SSS — send/reply to an image or video, then reply with audio captioned BOT
+BOT SSS — send/reply to an image or video, then reply with audio (any length) captioned BOT; first 10 s are used
+BOT SSS <song name> 0:30-0:40 — same, but I fetch the song; the time range is optional
+BOT PLAY <song> — download a song as MP3
+BOT MP3 [0:10-0:40] — reply to a video or voice note to get the audio
 BOT S — image/video to sticker
-BOT SS — video sound sticker, or reply to audio with a photo captioned BOT SS
+BOT SS [0:30-0:40] — video sound sticker, or reply to audio with a photo captioned BOT SS
 BOT NOTE — video note
 BOT TOIMG — reply to a still sticker
 BOT DOWNLOAD <link> — download a public Reel, Short, or supported video link (max 64 MB); or send BOT <link>
 BOT POLL Question | Option 1 | Option 2
+
+*Fun*
+BOT FLIP · BOT DICE [2d6] · BOT 8BALL <question> · BOT CHOOSE a | b | c
+BOT CALC (12+8)*3 · BOT PING
 
 *Chess*
 BOT CHESS @name — challenge
@@ -131,6 +146,18 @@ async function groupInfo(sock, jid) {
 }
 
 async function handle(sock, msg, forced) {
+  // builds the sound sticker / sound video from a picture or video plus an audio clip
+  const finishSss = async (visual, video, audio, clip) => {
+    const ogg = await clipAudio(audio, clip)
+    if (video) {
+      return sock.sendMessage(msg.key.remoteJid, {
+        video: await sssVideo(visual, ogg, clip.length),
+        mimetype: 'video/mp4',
+        caption: `🔊 ${Math.round(clip.length)}-second sound overlay`
+      })
+    }
+    return sendSoundSticker(sock, msg.key.remoteJid, await toSticker(visual, false), ogg, false)
+  }
   const jid = msg.key.remoteJid
   const content = normalizeMessageContent(msg.message)
   const incoming = forced || (content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || content?.videoMessage?.caption || content?.audioMessage?.caption || '').trim()
@@ -183,22 +210,15 @@ async function handle(sock, msg, forced) {
       const audioMessage = content.audioMessage
       if ([msg.message].some(m => m?.viewOnceMessage || m?.viewOnceMessageV2 || m?.viewOnceMessageV2Extension) || audioMessage.viewOnce)
         return reply('I don’t convert view-once media.')
-      if (Number(audioMessage.fileLength) > 16_000_000 || Number(audioMessage.seconds) > 60)
-        return reply('Audio must be under 16 MB and 60 seconds.')
+      if (Number(audioMessage.fileLength) > 25_000_000 || Number(audioMessage.seconds) > 1800)
+        return reply('Audio must be under 25 MB and 30 minutes.')
+      // the user may name the part of the song in the caption, e.g. BOT 0:30-0:40; otherwise the first seconds are used
+      const own = parseClip(text, STICKER_SECONDS)
+      if (own.error) return reply(own.error)
+      const clip = text.trim() ? own : waitingSss.clip
       sssPending.delete(waitingSss.key)
       const audio = await downloadMediaMessage({ key: msg.key, message: content }, 'buffer', {})
-      const sixSecondAudio = await ffconvert(audio, [
-        '-vn', '-t', String(STICKER_SECONDS), '-af', `apad,atrim=duration=${STICKER_SECONDS}`,
-        '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'
-      ], 'ogg')
-      if (waitingSss.video) {
-        return sock.sendMessage(jid, {
-          video: await sssVideo(waitingSss.visual, audio),
-          mimetype: 'video/mp4',
-          caption: `🔊 ${STICKER_SECONDS}-second sound overlay`
-        })
-      }
-      return sendSoundSticker(sock, jid, await toSticker(waitingSss.visual, false), sixSecondAudio, false)
+      return finishSss(waitingSss.visual, waitingSss.video, audio, clip)
     }
     const chessText = CHESS_COMMANDS.has(commandWord) ? `.${text}` : text
     if (await chessMessage({ sock, jid, g, user, target: other && find(other)?.id, text: chessText, save,
@@ -266,6 +286,44 @@ async function handle(sock, msg, forced) {
     }
   }
 
+  if (cmd === 'play') {
+    if (activeDownloads >= 2) return reply('Downloads are busy. Try again shortly.')
+    activeDownloads++
+    try {
+      const song = await downloadSong(text.slice(cmd.length))
+      await sock.sendMessage(jid, { audio: song.audio, mimetype: 'audio/mpeg', fileName: `${song.title}.mp3` }, { quoted: msg })
+      return sock.sendMessage(jid, { text: `🎵 ${song.title}\nWant a sticker with it? Send a photo or video with BOT SSS ${song.title.slice(0, 40)} 0:30-0:40` })
+    } catch (error) {
+      if (error instanceof DownloadError) return reply(error.message)
+      throw error
+    } finally { activeDownloads-- }
+  }
+  if (cmd === 'mp3') {
+    const raw = ctx?.quotedMessage || msg.message
+    const inner = normalizeMessageContent(raw)
+    const media = inner?.videoMessage || inner?.audioMessage
+    if (!media) return reply('Reply to a video or voice note with BOT MP3. Add a range to cut it, e.g. BOT MP3 0:10-0:40.')
+    if (raw.viewOnceMessage || raw.viewOnceMessageV2 || raw.viewOnceMessageV2Extension || media.viewOnce) return reply('I don’t convert view-once media.')
+    if (Number(media.fileLength) > 25_000_000 || media.seconds > 1800) return reply('Max 25 MB / 30 minutes.')
+    const range = parseClip(text.slice(cmd.length), 600)
+    if (range.error) return reply(range.error)
+    const buf = await downloadMediaMessage({ key: msg.key, message: inner }, 'buffer', {})
+    const cut = range.query === '' && /\d/.test(text.slice(cmd.length)) ? ['-ss', String(range.start), '-t', String(range.length)] : []
+    const out = await ffconvert(buf, ['-vn', ...cut, '-c:a', 'libmp3lame', '-b:a', '128k'], 'mp3')
+    return sock.sendMessage(jid, { audio: out, mimetype: 'audio/mpeg', fileName: 'audio.mp3' }, { quoted: msg })
+  }
+  if (cmd === 'flip') return reply(`🪙 ${flip()}`)
+  if (cmd === 'dice') return reply(dice(arg))
+  if (cmd === '8ball') return reply(text.slice(cmd.length).trim() ? `🎱 ${eightBall()}` : 'Ask a question, e.g. BOT 8BALL will I win?')
+  if (cmd === 'choose') {
+    const pick = choose(text.slice(cmd.length))
+    return reply(pick ? `🤔 I pick: ${pick}` : 'Give me options, e.g. BOT CHOOSE pizza | rice | burger')
+  }
+  if (cmd === 'calc') {
+    try { return reply(`🧮 ${calc(text.slice(cmd.length))}`) } catch { return reply('I can’t work that out. Try BOT CALC (12+8)*3') }
+  }
+  if (cmd === 'ping') return reply(`🏓 pong · up ${Math.floor(process.uptime() / 3600)}h ${Math.floor(process.uptime() / 60) % 60}m`)
+
   // moderation is listed only where the bot can actually do it
   // keep only the newest copy of long panels
   const panel = async content => {
@@ -304,12 +362,26 @@ async function handle(sock, msg, forced) {
     }
     const visualBuffer = await downloadMediaMessage({ key: mediaKey, message: own }, 'buffer', {})
     const key = `${jid}:${user}`
-    const prompt = await reply(`Reply to this message with audio captioned BOT. I’ll use exactly ${STICKER_SECONDS} seconds.`)
+    // BOT SSS [song name] [0:30-0:40]: a song name fetches the audio for the user; a time range picks the part
+    const asked = parseClip(text.slice(cmd.length), STICKER_SECONDS)
+    if (asked.error) return reply(asked.error)
+    if (asked.query) {
+      if (activeDownloads >= 2) return reply('Downloads are busy. Try again shortly.')
+      activeDownloads++
+      try {
+        const song = await downloadSong(asked.query)
+        return await finishSss(visualBuffer, Boolean(own.videoMessage), song.audio, asked)
+      } catch (error) {
+        if (error instanceof DownloadError) return reply(error.message)
+        throw error
+      } finally { activeDownloads-- }
+    }
+    const prompt = await reply(`Reply to this message with audio captioned BOT (any length, I take the first ${asked.length} seconds). To pick a part, caption it like BOT 0:30-0:40. Or use BOT SSS <song name>.`)
     for (const [k, p] of sssPending) if (p.expiresAt <= Date.now()) sssPending.delete(k)
     if (sssPending.size >= 25) sssPending.delete(sssPending.keys().next().value)
     sssPending.set(key, {
       key, jid, user, promptId: prompt?.key?.id, visual: visualBuffer,
-      video: Boolean(own.videoMessage), expiresAt: Date.now() + 5 * 60_000
+      video: Boolean(own.videoMessage), clip: asked, expiresAt: Date.now() + 5 * 60_000
     })
     return
   }
@@ -321,10 +393,12 @@ async function handle(sock, msg, forced) {
     const hidden = [msg.message, ctx?.quotedMessage].some(m => m?.viewOnceMessage || m?.viewOnceMessageV2 || m?.viewOnceMessageV2Extension)
     if (hidden || visual?.viewOnce || quoted?.audioMessage?.viewOnce) return reply('I don’t convert view-once media.')
     if (!visual || !sound) return reply('Send a video with BOT SS, or reply to a voice note with a photo captioned BOT SS.')
-    if ([visual, sound.audioMessage].some(m => Number(m?.fileLength) > 16_000_000 || m?.seconds > 60)) return reply('Max 16 MB / 60 seconds.')
+    if ([visual, sound.audioMessage].some(m => Number(m?.fileLength) > 25_000_000 || m?.seconds > 1800)) return reply('Max 25 MB / 30 minutes.')
+    const clip = parseClip(text.slice(cmd.length), STICKER_SECONDS)
+    if (clip.error) return reply(clip.error)
     const get = message => downloadMediaMessage({ key: msg.key, message }, 'buffer', {})
     const buf = await get(own), video = Boolean(own.videoMessage)
-    const ogg = await ffconvert(sound === own ? buf : await get(sound), ['-vn', '-t', String(STICKER_SECONDS), '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'], 'ogg')
+    const ogg = await ffconvert(sound === own ? buf : await get(sound), ['-vn', '-ss', String(clip.start), '-t', String(clip.length), '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'], 'ogg')
     return sendSoundSticker(sock, jid, await toSticker(buf, video), ogg, video)
   }
 
