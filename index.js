@@ -12,8 +12,9 @@ import { daily, library, read } from './puzzles.js'
 import { submit, top, weekOf } from './game.js'
 import { chessMessage, MOVE, gameFacts, replayVideo } from './chessgame.js'
 import { learn, isProtected, namesBoss, backfire, roastLine, aiReply, remember } from './banter.js'
-import { downloadVideo, downloadSong, DownloadError } from './download.js'
+import { downloadVideo, downloadSong, DownloadError, MAX_VIDEO_MB } from './download.js'
 import { parseClip } from './clip.js'
+import { parseVoice, speak } from './tts.js'
 import { flip, eightBall, dice, choose, calc } from './fun.js'
 import path from 'node:path'
 
@@ -24,7 +25,7 @@ const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
 const sssPending = new Map(), commandCooldowns = new Map()
 let activeDownloads = 0
-const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3'])
+const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3', 'vn'])
 const COMMANDS = new Set([...LIMITED_COMMANDS, 'flip', 'dice', '8ball', 'choose', 'calc', 'ping', 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
 const CHESS_COMMANDS = new Set(['chess', 'ranks', 'rematch', 'p', 'accept', 'decline', 'predict', 'resign', 'draw'])
 let db = {}
@@ -95,46 +96,54 @@ async function sssVideo(video, audio, secs = STICKER_SECONDS) {
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 }
 
-const MENU = `*BOT MENU*
+const MENU = `╭━━━━━━━━━━━━━━━━━━╮
+   🤖  *BOT MENU*
+╰━━━━━━━━━━━━━━━━━━╯
+_Start every message with_ *BOT*
 
-*Chat & media*
-BOT SSS — send/reply to an image or video, then reply with audio (any length) captioned BOT; first 10 s are used
-BOT SSS <song name> 0:30-0:40 — same, but I fetch the song; the time range is optional
-BOT PLAY <song> — download a song as MP3
-BOT MP3 [0:10-0:40] — reply to a video or voice note to get the audio
-BOT S — image/video to sticker
-BOT SS [0:30-0:40] — video sound sticker, or reply to audio with a photo captioned BOT SS
-BOT NOTE — video note
-BOT TOIMG — reply to a still sticker
-BOT DOWNLOAD <link> — download a public Reel, Short, or supported video link (max 64 MB); or send BOT <link>
-BOT POLL Question | Option 1 | Option 2
+🎬 *MEDIA*
+▸ *BOT DOWNLOAD* <link> — Reels, Shorts, TikTok & more (max ${MAX_VIDEO_MB} MB)
+   _or just_ *BOT* <link>
+▸ *BOT PLAY* <song> — get a song as MP3
+▸ *BOT VN* <text> — I send it as a voice note _(e.g._ *BOT VN fr: bonjour*_)_
+▸ *BOT MP3* [0:10-0:40] — audio from a video or voice note _(reply to it)_
+▸ *BOT NOTE* — video note _(reply to a video)_
 
-*Fun*
-BOT FLIP · BOT DICE [2d6] · BOT 8BALL <question> · BOT CHOOSE a | b | c
-BOT CALC (12+8)*3 · BOT PING
+🎨 *STICKERS*
+▸ *BOT S* — image/video to sticker
+▸ *BOT SS* [0:30-0:40] — video sound sticker
+▸ *BOT SSS* — picture/video + your audio, first 10 s
+▸ *BOT SSS* <song> 0:30-0:40 — I fetch the song, range optional
+▸ *BOT TOIMG* — still sticker back to image
+▸ *BOT POLL* Question | A | B
 
-*Chess*
-BOT CHESS @name — challenge
-Send BOT followed by a time-control number, then BOT ACCEPT or BOT DECLINE
-BOT CHESS STOP — stop a game/challenge you started
-BOT RESIGN · BOT DRAW · BOT REMATCH · BOT PREDICT @player
-BOT P <move> — set your next-turn premove; BOT P undo cancels it
-BOT RANKS · BOT PROFILE [@name] · BOT REPLAY
+🎲 *FUN*
+▸ *BOT FLIP* · *BOT DICE* [2d6]
+▸ *BOT 8BALL* <question>
+▸ *BOT CHOOSE* a | b | c
+▸ *BOT CALC* (12+8)*3 · *BOT PING*
+▸ *BOT ROAST* @name · *BOT NOROAST* — roast opt-out
 
-*Puzzles*
-BOT PUZZLE [date] · BOT SOLUTION [date] · BOT LIBRARY
-BOT ANSWER Qxf7+ — solve today’s puzzle
-BOT TOP — this week’s scores (BOT TOP LAST)
+♟️ *CHESS*
+▸ *BOT CHESS* @name — challenge, then *BOT ACCEPT* / *BOT DECLINE*
+▸ *BOT CHESS STOP* — cancel your game or challenge
+▸ *BOT RESIGN* · *BOT DRAW* · *BOT REMATCH*
+▸ *BOT P* <move> — premove · *BOT PREDICT* @player
+▸ *BOT RANKS* · *BOT PROFILE* [@name] · *BOT REPLAY*
 
-*Chat*
-BOT ROAST @name · BOT NOROAST — toggle your roast opt-out
-Every command and chat message must start with BOT.
+🧩 *PUZZLES*
+▸ *BOT PUZZLE* [date] · *BOT SOLUTION* [date]
+▸ *BOT ANSWER* Qxf7+ · *BOT LIBRARY*
+▸ *BOT TOP* [last] — weekly scores
+
+💬 _Chat with me:_ *BOT* <anything>
 `
-const MOD_MENU = `*GROUP ADMIN COMMANDS*
-BOT KICK · BOT BAN · BOT UNBAN · BOT WARN · BOT RESETWARN · BOT PROMOTE · BOT DEMOTE (reply or @tag)
-BOT ANTILINK ON|OFF · BOT WELCOME ON|OFF · BOT DAILY ON|OFF
-BOT TAGALL · BOT ROAST ON|OFF
-BOT DEL — delete a message (reply to it)`
+const MOD_MENU = `━━━━━━━━━━━━━━━━━━━━
+🛡️ *GROUP ADMIN*
+▸ *BOT KICK* · *BAN* · *UNBAN* · *WARN* · *RESETWARN* · *PROMOTE* · *DEMOTE* _(reply or @tag)_
+▸ *BOT ANTILINK* · *WELCOME* · *DAILY* on|off
+▸ *BOT ROAST* on|off · *BOT TAGALL*
+▸ *BOT DEL* — delete a message _(reply to it)_`
 
 const cache = new Map()
 async function groupInfo(sock, jid) {
@@ -297,6 +306,15 @@ async function handle(sock, msg, forced) {
       if (error instanceof DownloadError) return reply(error.message)
       throw error
     } finally { activeDownloads-- }
+  }
+  if (cmd === 'vn') {
+    const { lang, text: words } = parseVoice(text.slice(cmd.length))
+    try {
+      const ogg = await ffconvert(await speak(words, lang), ['-vn', '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'], 'ogg')
+      return sock.sendMessage(jid, { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { quoted: msg })
+    } catch (error) {
+      return reply(error.message.startsWith('Tell me') || error.message.startsWith('That is') || error.message.startsWith('The voice') ? error.message : 'I could not make that voice note.')
+    }
   }
   if (cmd === 'mp3') {
     const raw = ctx?.quotedMessage || msg.message
