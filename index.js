@@ -19,6 +19,9 @@ const run = promisify(execFile)
 const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
 const sssPending = new Map(), commandCooldowns = new Map()
+const BOT_COMMANDS = new Set(['menu', 'poll', 'toimg', 'sss', 'ss', 's', 'note', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay',
+  'chess', 'accept', 'decline', 'resign', 'draw', 'rematch', 'predict', 'p',
+  'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
 const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu'])
 let db = {}
 try { db = JSON.parse(await fs.readFile(DATA, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }
@@ -81,35 +84,35 @@ async function sssVideo(video, audio) {
 const MENU = `*BOT MENU*
 
 *Chat & media*
-.sss — send/reply to an image or video, then reply to the bot with audio
-.s — image/video to sticker
-.ss — video sound sticker, or reply to audio with a photo
-.note — video note
-.toimg — reply to a still sticker
-.poll Question | Option 1 | Option 2
+bot sss — send/reply to an image or video, then reply to the bot with audio
+bot s — image/video to sticker
+bot ss — video sound sticker, or reply to audio with a photo
+bot note — video note
+bot toimg — reply to a still sticker
+bot poll Question | Option 1 | Option 2
 
 *Chess*
-.chess @name — challenge
-Reply with a time-control number, then .accept or .decline
-.chess stop — stop a game/challenge you started
-.resign · .draw · .rematch · .predict @player
-.p <move> — set your next-turn premove; .p undo cancels it
-.ranks · .profile [@name] · .replay
+bot chess @name — challenge
+Reply with a time-control number, then bot accept or bot decline
+bot chess stop — stop a game/challenge you started
+bot resign · bot draw · bot rematch · bot predict @player
+bot p <move> — set your next-turn premove; bot p undo cancels it
+bot ranks · bot profile [@name] · bot replay
 
 *Puzzles*
-.puzzle [date] · .solution [date] · .library
-.answer Qxf7+ — solve today’s puzzle
-.top — this week’s scores (.top last)
+bot puzzle [date] · bot solution [date] · bot library
+bot answer Qxf7+ — solve today’s puzzle
+bot top — this week’s scores (bot top last)
 
 *Chat*
-.roast @name · .noroast — toggle your roast opt-out
-Start with “bot”, reply to the bot, or tag it to chat.
+bot roast @name · bot noroast — toggle your roast opt-out
+Start a message with “bot” to chat, e.g. bot let’s play tic tac toe.
 `
 const MOD_MENU = `*GROUP ADMIN COMMANDS*
-.kick · .ban · .unban · .warn · .resetwarn · .promote · .demote (reply or @tag)
-.antilink on|off · .welcome on|off · .daily on|off
-.tagall · .roast on|off
-.del — delete a message (reply to it)`
+bot kick · bot ban · bot unban · bot warn · bot resetwarn · bot promote · bot demote (reply or @tag)
+bot antilink on|off · bot welcome on|off · bot daily on|off
+bot tagall · bot roast on|off
+bot del — delete a message (reply to it)`
 
 const cache = new Map()
 async function groupInfo(sock, jid) {
@@ -123,7 +126,14 @@ async function groupInfo(sock, jid) {
 async function handle(sock, msg, forced) {
   const jid = msg.key.remoteJid
   const content = normalizeMessageContent(msg.message)
-  const text = forced || (content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || content?.videoMessage?.caption || '').trim()
+  const raw = forced || (content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || content?.videoMessage?.caption || '').trim()
+  // commands only work as "bot <command> ..."; a leading "." no longer triggers anything
+  let text = raw
+  if (!forced) {
+    const m = raw.match(/^bot[\s,:]+([a-z]+)\b([\s\S]*)$/i)
+    if (m && BOT_COMMANDS.has(m[1].toLowerCase())) text = P + m[1] + m[2]
+    else if (raw.startsWith(P)) return
+  }
   const inGroup = jid.endsWith('@g.us')
   const sender = { id: msg.key.participant || jid, phoneNumber: msg.key.participantAlt }
   const ctx = (content?.extendedTextMessage || content?.imageMessage || content?.videoMessage || content?.audioMessage)?.contextInfo
@@ -134,7 +144,7 @@ async function handle(sock, msg, forced) {
   const me = { id: sock.user.id, lid: sock.user.lid }
   const waitingSss = [...sssPending.values()].find(p => p.jid === jid && p.promptId === ctx?.stanzaId && p.expiresAt > Date.now())
   const sssAudioReply = Boolean(waitingSss && content?.audioMessage)
-  const talking = inGroup && !forced && text && !sent.has(msg.key.id) && (/^bot\b/i.test(text) || sent.has(ctx?.stanzaId) || ctx?.mentionedJid?.some(j => same(j, me)))
+  const talking = inGroup && !forced && text && !sent.has(msg.key.id) && /^bot\b/i.test(text)
   if (inGroup && text && !text.startsWith(P) && !forced && !sent.has(msg.key.id)) remember(jid, msg.pushName || 'someone', text)
   if (!talking && !chessy && !sssAudioReply && !text.startsWith(P) && !/(https?:\/\/|wa\.me\/|chat\.whatsapp\.com)/i.test(text)) return
   const meta = inGroup ? await groupInfo(sock, jid) : null
