@@ -56,7 +56,10 @@ async function pool() {
   const res = await fetch(DB, { signal: abort.signal })
   if (!res.ok) throw new Error('Lichess database unavailable')
   const list = []
-  for await (const line of readline.createInterface({ input: Readable.from(unzip(res.body)), crlfDelay: Infinity })) {
+  // aborting the download ends the stream with an error; without handlers that crashed the bot on the first puzzle
+  const input = Readable.from(unzip(res.body)).on('error', () => {})
+  const rl = readline.createInterface({ input, crlfDelay: Infinity }).on('error', () => {})
+  for await (const line of rl) {
     const [id, fen, moves, rating, , popularity] = line.split(',')
     if (Number(rating) >= MIN && Number(popularity) >= 80) list.push({ id, fen, moves, rating: Number(rating) })
     if (list.length >= SIZE) break
