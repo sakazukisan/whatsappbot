@@ -34,15 +34,19 @@ const group = id => (db[id] ??= { banned: [], warns: {}, antilink: false, welcom
 const ids = p => (typeof p === 'string' ? [p] : [p?.id, p?.lid, p?.phoneNumber]).filter(Boolean).map(jidNormalizedUser)
 const same = (a, b) => ids(a).some(x => ids(b).includes(x))
 
+// max length of animated/sound stickers in seconds (env STICKER_SECONDS, default 20)
+const STICKER_SECONDS = Math.min(Math.max(Number(process.env.STICKER_SECONDS) || 20, 1), 30)
+
 export async function toSticker(buf, video) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 's-'))
   const input = path.join(dir, 'in'), out = path.join(dir, 'out.webp')
   try {
     await fs.writeFile(input, buf)
     // lower quality until it fits WhatsApp's sticker size limit
-    for (const q of [60, 35, 15, 5]) {
-      const vf = `${video ? 'fps=12,' : ''}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
-      await run(ffmpeg, ['-y', '-i', input, ...(video ? ['-t', '5', '-loop', '0'] : ['-frames:v', '1']), '-an', '-vf', vf, '-c:v', 'libwebp', '-q:v', String(q), out], { timeout: 60000 })
+    // longer clips need a lower frame rate as well as lower quality to stay under the size limit
+    for (const [q, fps] of video ? [[60, 12], [40, 10], [25, 8], [15, 8], [8, 6], [5, 5]] : [[60], [35], [15], [5]]) {
+      const vf = `${video ? `fps=${fps},` : ''}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
+      await run(ffmpeg, ['-y', '-i', input, ...(video ? ['-t', String(STICKER_SECONDS), '-loop', '0'] : ['-frames:v', '1']), '-an', '-vf', vf, '-c:v', 'libwebp', '-q:v', String(q), out], { timeout: 120000 })
       const res = await fs.readFile(out)
       if (res.length <= (video ? 500_000 : 100_000)) return res
     }
@@ -72,9 +76,9 @@ async function sssVideo(video, audio) {
     await Promise.all([fs.writeFile(input, video), fs.writeFile(sound, audio)])
     await run(ffmpeg, [
       '-y', '-i', input, '-i', sound,
-      '-map', '0:v:0', '-map', '1:a:0', '-t', '6',
-      '-vf', 'tpad=stop_mode=clone:stop_duration=6',
-      '-af', 'apad,atrim=duration=6',
+      '-map', '0:v:0', '-map', '1:a:0', '-t', String(STICKER_SECONDS),
+      '-vf', `tpad=stop_mode=clone:stop_duration=${STICKER_SECONDS}`,
+      '-af', `apad,atrim=duration=${STICKER_SECONDS}`,
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30',
       '-c:a', 'aac', '-b:a', '96k', '-pix_fmt', 'yuv420p',
       '-movflags', '+faststart', out
@@ -184,14 +188,14 @@ async function handle(sock, msg, forced) {
       sssPending.delete(waitingSss.key)
       const audio = await downloadMediaMessage({ key: msg.key, message: content }, 'buffer', {})
       const sixSecondAudio = await ffconvert(audio, [
-        '-vn', '-t', '6', '-af', 'apad,atrim=duration=6',
+        '-vn', '-t', String(STICKER_SECONDS), '-af', `apad,atrim=duration=${STICKER_SECONDS}`,
         '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'
       ], 'ogg')
       if (waitingSss.video) {
         return sock.sendMessage(jid, {
           video: await sssVideo(waitingSss.visual, audio),
           mimetype: 'video/mp4',
-          caption: '🔊 6-second sound overlay'
+          caption: `🔊 ${STICKER_SECONDS}-second sound overlay`
         })
       }
       return sendSoundSticker(sock, jid, await toSticker(waitingSss.visual, false), sixSecondAudio, false)
@@ -300,7 +304,7 @@ async function handle(sock, msg, forced) {
     }
     const visualBuffer = await downloadMediaMessage({ key: mediaKey, message: own }, 'buffer', {})
     const key = `${jid}:${user}`
-    const prompt = await reply('Reply to this message with audio captioned BOT. I’ll use exactly 6 seconds.')
+    const prompt = await reply(`Reply to this message with audio captioned BOT. I’ll use exactly ${STICKER_SECONDS} seconds.`)
     for (const [k, p] of sssPending) if (p.expiresAt <= Date.now()) sssPending.delete(k)
     if (sssPending.size >= 25) sssPending.delete(sssPending.keys().next().value)
     sssPending.set(key, {
@@ -320,7 +324,7 @@ async function handle(sock, msg, forced) {
     if ([visual, sound.audioMessage].some(m => Number(m?.fileLength) > 16_000_000 || m?.seconds > 60)) return reply('Max 16 MB / 60 seconds.')
     const get = message => downloadMediaMessage({ key: msg.key, message }, 'buffer', {})
     const buf = await get(own), video = Boolean(own.videoMessage)
-    const ogg = await ffconvert(sound === own ? buf : await get(sound), ['-vn', '-t', video ? '5' : '10', '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'], 'ogg')
+    const ogg = await ffconvert(sound === own ? buf : await get(sound), ['-vn', '-t', String(STICKER_SECONDS), '-c:a', 'libopus', '-ac', '1', '-ar', '48000', '-b:a', '32k'], 'ogg')
     return sendSoundSticker(sock, jid, await toSticker(buf, video), ogg, video)
   }
 
