@@ -77,3 +77,51 @@ export async function downloadVideo(input) {
     await fs.rm(dir, { recursive: true, force: true })
   }
 }
+
+const SONG_MAX_BYTES = 30_000_000
+const SONG_MAX_SECONDS = 20 * 60
+
+// Finds a song on YouTube by name (or takes a supported link) and returns it as an MP3.
+export async function downloadSong(input) {
+  const query = String(input || '').replace(/\s+/g, ' ').trim()
+  if (!query) throw new DownloadError('Tell me the song, e.g. BOT PLAY Blinding Lights.')
+  if (query.length > 150) throw new DownloadError('That song name is too long.')
+  const target = /^https?:\/\//i.test(query) ? validateDownloadUrl(query) : `ytsearch1:${query}`
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'song-'))
+  try {
+    await ytdlp(target, {
+      format: 'bestaudio/best',
+      extractAudio: true,
+      audioFormat: 'mp3',
+      audioQuality: 5,
+      ffmpegLocation: ffmpeg,
+      maxFilesize: `${SONG_MAX_BYTES}`,
+      matchFilters: `duration<=${SONG_MAX_SECONDS}`,
+      writeInfoJson: true,
+      noPlaylist: true,
+      noProgress: true,
+      noWarnings: true,
+      jsRuntimes: 'node',
+      remoteComponents: 'ejs:github',
+      output: path.join(dir, 'song.%(ext)s')
+    }, { timeout: 180_000 })
+
+    const files = await fs.readdir(dir)
+    const mp3 = files.find(name => name.endsWith('.mp3'))
+    if (!mp3) throw new DownloadError('I could not find a song that fits (max 20 minutes).')
+    const audio = await fs.readFile(path.join(dir, mp3))
+    if (audio.length > SONG_MAX_BYTES) throw new DownloadError('That song is too big to send.')
+    let title = query
+    try { title = JSON.parse(await fs.readFile(path.join(dir, 'song.info.json'), 'utf8')).title || query } catch {}
+    return { audio, title: title.slice(0, 120) }
+  } catch (error) {
+    if (error instanceof DownloadError) throw error
+    const stderr = String(error.stderr || '')
+    const ytError = stderr.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('ERROR:')).at(-1)
+    const reason = ytError?.replace(/^ERROR:\s*/, '').replace(/https?:\/\/\S+/gi, '[link]').slice(0, 240)
+    console.error('Song download failed:', reason || error.message)
+    throw new DownloadError(reason ? `Song download failed: ${reason}` : 'Could not get that song. Try a different name.')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
