@@ -12,6 +12,7 @@ import { daily, library, read } from './puzzles.js'
 import { submit, top, weekOf } from './game.js'
 import { chessMessage, MOVE, gameFacts, replayVideo } from './chessgame.js'
 import { learn, isProtected, namesBoss, backfire, roastLine, aiReply, remember } from './banter.js'
+import { downloadVideo, DownloadError } from './download.js'
 import path from 'node:path'
 
 const BOT_PREFIX = /^bot\b\s*/i
@@ -20,7 +21,8 @@ const run = promisify(execFile)
 const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
 const sssPending = new Map(), commandCooldowns = new Map()
-const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu'])
+let activeDownloads = 0
+const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download'])
 const COMMANDS = new Set([...LIMITED_COMMANDS, 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
 const CHESS_COMMANDS = new Set(['chess', 'ranks', 'rematch', 'p', 'accept', 'decline', 'predict', 'resign', 'draw'])
 let db = {}
@@ -89,6 +91,7 @@ BOT S — image/video to sticker
 BOT SS — video sound sticker, or reply to audio with a photo captioned BOT SS
 BOT NOTE — video note
 BOT TOIMG — reply to a still sticker
+BOT DOWNLOAD <link> — download a public Reel, Short, or supported video link (max 64 MB); or send BOT <link>
 BOT POLL Question | Option 1 | Option 2
 
 *Chess*
@@ -142,7 +145,8 @@ async function handle(sock, msg, forced) {
   const waitingSss = [...sssPending.values()].find(p => p.jid === jid && p.promptId === ctx?.stanzaId && p.expiresAt > Date.now())
   const sssAudioReply = Boolean(waitingSss && content?.audioMessage)
   const commandWord = text.toLowerCase().split(/\s+/)[0]
-  const isCommand = COMMANDS.has(commandWord)
+  const directDownload = /^https?:\/\/\S+$/i.test(text)
+  const isCommand = COMMANDS.has(commandWord) || directDownload
   const talking = inGroup && !forced && Boolean(text) && !isCommand && !chessy && !sssAudioReply && !sent.has(msg.key.id)
   if (inGroup && text && !forced && !sent.has(msg.key.id)) remember(jid, msg.pushName || 'someone', text)
   const meta = inGroup ? await groupInfo(sock, jid) : null
@@ -164,7 +168,7 @@ async function handle(sock, msg, forced) {
       warned.add(jid)
       await sock.sendMessage(jid, { text: '⚠️ I’m not a group admin, so I can’t delete your commands and moves. Make me admin to keep the chat clean.' })
     }
-    if (LIMITED_COMMANDS.has(commandWord) && !msg.key.fromMe) {
+    if ((LIMITED_COMMANDS.has(commandWord) || directDownload) && !msg.key.fromMe) {
       const key = `${jid}:${user}`, now = Date.now()
       if (now - (commandCooldowns.get(key) || 0) < 15000) return
       commandCooldowns.set(key, now)
@@ -242,6 +246,21 @@ async function handle(sock, msg, forced) {
     }
   }
   const [cmd, arg] = text.toLowerCase().split(/\s+/)
+
+  if (cmd === 'download' || directDownload) {
+    const url = directDownload ? text : text.slice(cmd.length).trim()
+    if (activeDownloads >= 2) return reply('Downloads are busy. Try again shortly.')
+    activeDownloads++
+    try {
+      const video = await downloadVideo(url)
+      return sock.sendMessage(jid, { video, mimetype: 'video/mp4', caption: 'Downloaded video' })
+    } catch (error) {
+      if (error instanceof DownloadError) return reply(error.message)
+      throw error
+    } finally {
+      activeDownloads--
+    }
+  }
 
   // moderation is listed only where the bot can actually do it
   // keep only the newest copy of long panels
