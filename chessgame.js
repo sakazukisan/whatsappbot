@@ -105,7 +105,7 @@ async function finish(sock, jid, g, save, winner, reason) {
     if (isProtected(loser)) result += `\n\n${RESPECT[Math.floor(Math.random() * RESPECT.length)]}`
     else if (!g.roastOff && !g.noroast?.[loser]) result += `\n\n🔥 ${lossLine(game.chess, tag(loser), loser === game.w ? 'w' : 'b', reason)}`
   }
-  if (game.chess.history().length) result += `\n\nReview: https://lichess.org/analysis/pgn/${game.chess.history().map(encodeURIComponent).join('_')}\n.rematch to play again · .replay to watch`
+  if (game.chess.history().length) result += `\n\nReview: https://lichess.org/analysis/pgn/${game.chess.history().map(encodeURIComponent).join('_')}\nBOT REMATCH to play again · BOT REPLAY to watch`
   lastGame.set(jid, { w: game.w, b: game.b, control: game.control })
   const name = opening(game.chess.history())
   if (name) result += `\nOpening: ${name}`
@@ -172,18 +172,18 @@ export async function chessMessage({ sock, jid, g, user, target, text, save, tid
       delete game.premoves[user]
       return say('Premove cancelled.')
     }
-    if (!MOVE.test(request)) return say('Use .p <move> or .p undo')
-    if (user === game[game.chess.turn()]) return say('It’s your turn. Send your move normally; .p is for your next turn.')
+    if (!MOVE.test(request)) return say('Use BOT P <move> or BOT P undo')
+    if (user === game[game.chess.turn()]) return say('It’s your turn. Send BOT <move>; BOT P is for your next turn.')
     game.premoves[user] = request
     tidy()
     return say(`Premove set: ${request}`)
   }
   if (word === '.chess') {
     if (game && (game.chess || Date.now() - game.made < 120000)) return say('A game or challenge is already open here.')
-    if (!target || target === user) return say('Use .chess @opponent')
+    if (!target || target === user) return say('Use BOT CHESS @opponent')
     const challenge = { from: user, to: target, made: Date.now() }
     games.set(jid, challenge)
-    challenge.menu = (await post(`⏱️ ${tag(user)}, pick a time control (reply with the number):\n` + TIMES.map(([n, m, i], k) => `${k + 1}. ${n} ${m === 1440 ? '24h each' : `${m}+${i}`}`).join('\n'), [user]))?.key
+    challenge.menu = (await post(`⏱️ ${tag(user)}, pick a time control (send BOT followed by the number):\n` + TIMES.map(([n, m, i], k) => `${k + 1}. ${n} ${m === 1440 ? '24h each' : `${m}+${i}`}`).join('\n'), [user]))?.key
     return true
   }
   if (word === '.rematch') {
@@ -191,7 +191,7 @@ export async function chessMessage({ sock, jid, g, user, target, text, save, tid
     if (game || !old || ![old.w, old.b].includes(user)) return say('No finished game of yours to rematch.')
     const to = user === old.w ? old.b : old.w
     games.set(jid, { from: user, to, control: old.control, colors: [old.b, old.w], made: Date.now() })
-    return post(`${tag(to)}, rematch with colours swapped? .accept or .decline`, [to]).then(() => true)
+    return post(`${tag(to)}, rematch with colours swapped? Send BOT ACCEPT or BOT DECLINE`, [to]).then(() => true)
   }
   if (!game) return false
 
@@ -199,7 +199,7 @@ export async function chessMessage({ sock, jid, g, user, target, text, save, tid
     if (user === game.from && !game.control && TIMES[word - 1]) {
       game.control = TIMES[word - 1]
       tidy()
-      game.prompt = (await post(`${tag(game.to)}, ${tag(user)} challenges you. Send .accept or .decline`, [game.to, user]))?.key
+      game.prompt = (await post(`${tag(game.to)}, ${tag(user)} challenges you. Send BOT ACCEPT or BOT DECLINE`, [game.to, user]))?.key
       return true
     }
     if (word === '.decline' && [game.from, game.to].includes(user)) { games.delete(jid); return say('Challenge cancelled.') }
@@ -208,13 +208,13 @@ export async function chessMessage({ sock, jid, g, user, target, text, save, tid
     const [w, b] = game.colors || (Math.random() < 0.5 ? [game.from, game.to] : [game.to, game.from])
     Object.assign(game, { chess: new Chess(), w, b, inc: inc * 1000, time: { w: minutes * 60000, b: minutes * 60000 } })
     tidy(); remove(game.menu); remove(game.prompt)
-    await show(sock, jid, game, 'Game on! Others: .predict @player. White to move. Just type your move, e.g. e4 or e2e4')
+    await show(sock, jid, game, 'Game on! Others: BOT PREDICT @player. White to move. Send BOT before your move, e.g. BOT e4 or BOT e2e4')
     arm(sock, jid, g, save)
     return true
   }
 
   if (word === '.predict') {
-    if ([game.w, game.b].includes(user) || ![game.w, game.b].includes(target)) return say('Spectators only: .predict @player')
+    if ([game.w, game.b].includes(user) || ![game.w, game.b].includes(target)) return say('Spectators only: BOT PREDICT @player')
     if (game.chess.history().length >= 10 || (game.picks ??= {})[user]) return say('Predictions are closed for you.')
     game.picks[user] = target
     tidy()
@@ -226,7 +226,7 @@ export async function chessMessage({ sock, jid, g, user, target, text, save, tid
   if (word === '.draw') {
     if (game.offer && game.offer !== user) { await finish(sock, jid, g, save, null, 'agreement'); return true }
     game.offer = user
-    return post(`Draw offered. ${tag(opponent)} send .draw to accept.`, [opponent]).then(() => true)
+    return post(`Draw offered. ${tag(opponent)} send BOT DRAW to accept.`, [opponent]).then(() => true)
   }
   const side = game.chess.turn()
   if (user !== game[side] || !MOVE.test(text)) return false
