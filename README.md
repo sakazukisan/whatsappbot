@@ -11,7 +11,7 @@ Keep the `auth/` folder private: it is your login.
 ## Media and moderation
 Use `BOT SSS` on an image or video (or reply to one with `BOT SSS`), then reply to the bot's prompt with audio captioned `BOT`. The bot uses a six-second audio clip: images become sound stickers, while videos are muted and returned with the new audio overlay. The request expires after five minutes.
 
-Paste a public video link after `BOT`, or use `BOT DOWNLOAD <link>`, to download and send supported Instagram Reels, YouTube Shorts, TikToks, and other supported videos. Downloads are limited to 64 MB; private/login-only links are not supported. Only download videos you own or have permission to use.
+Paste a public video link after `BOT`, or use `BOT DOWNLOAD <link>`, to download and send supported Instagram Reels, YouTube Shorts, TikToks, and other supported videos. Downloads are limited to 64 MB by default (set `DOWNLOAD_MAX_MB` to change it, up to 1900); private/login-only links are not supported. Only download videos you own or have permission to use.
 
 To limit command spam, members have a 15-second cooldown on general bot commands and banter replies. Chess moves and game controls are exempt so games remain playable.
 

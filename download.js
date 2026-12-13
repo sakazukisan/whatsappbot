@@ -4,7 +4,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-const MAX_BYTES = 64_000_000
+// video download cap: DOWNLOAD_MAX_MB (default 64). WhatsApp itself refuses files over 2 GB and the bot holds the whole file in memory, so it is clamped to 1900.
+export const MAX_VIDEO_MB = Math.min(Math.max(Number(process.env.DOWNLOAD_MAX_MB) || 64, 1), 1900)
+const MAX_BYTES = MAX_VIDEO_MB * 1_000_000
 const SUPPORTED_HOSTS = [
   'instagram.com',
   'youtube.com', 'youtu.be',
@@ -58,14 +60,14 @@ export async function downloadVideo(input) {
     if (files.length !== 1) throw new DownloadError('No downloadable MP4 video was found at that link.')
     const file = path.join(dir, files[0])
     const { size } = await fs.stat(file)
-    if (size > MAX_BYTES) throw new DownloadError('That video is over the 64 MB download limit.')
+    if (size > MAX_BYTES) throw new DownloadError(`That video is over the ${MAX_VIDEO_MB} MB download limit.`)
     return await fs.readFile(file)
   } catch (error) {
     if (error instanceof DownloadError) throw error
     const stderr = String(error.stderr || '')
     const output = `${error.message || ''}\n${stderr}`
     if (/filesize|max-filesize|file is larger/i.test(output)) {
-      throw new DownloadError('That video is over the 64 MB download limit.')
+      throw new DownloadError(`That video is over the ${MAX_VIDEO_MB} MB download limit.`)
     }
     const ytError = stderr.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('ERROR:')).at(-1)
     const reason = ytError?.replace(/^ERROR:\s*/, '').replace(/https?:\/\/\S+/gi, '[link]').slice(0, 240)
