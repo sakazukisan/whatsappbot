@@ -3,6 +3,10 @@ import ffmpeg from 'ffmpeg-static'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
 
 // video download cap: DOWNLOAD_MAX_MB (default 1980 = 1.98 GB). WhatsApp refuses files over 2 GB, so it is clamped to 1980. The bot holds the whole file in memory, so lower it if the service runs out of RAM.
 export const MAX_VIDEO_MB = Math.min(Math.max(Number(process.env.DOWNLOAD_MAX_MB) || 1980, 1), 1980)
@@ -38,13 +42,30 @@ export function validateDownloadUrl(input) {
   return url.href
 }
 
+// WhatsApp calls a video corrupt unless it is H.264 (yuv420p) with AAC sound, so convert whatever is not
+export async function toWhatsAppMp4(input, output) {
+  // ffmpeg -i with no output exits with an error, but describes the streams first
+  const info = await run(ffmpeg, ['-hide_banner', '-i', input]).then(r => r.stderr, e => String(e.stderr || ''))
+  if (!/Stream #.*Video:/.test(info)) throw new DownloadError('I found no playable video at that address.')
+  const videoOk = /Stream #.*Video: h264\b.*\byuv420p\b/.test(info)
+  const audioOk = !/Stream #.*Audio:/.test(info) || /Stream #.*Audio: aac\b/.test(info)
+  await run(ffmpeg, [
+    '-y', '-loglevel', 'error', '-i', input, '-map', '0:v:0', '-map', '0:a:0?',
+    ...(videoOk ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p',
+      '-vf', "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"]),
+    ...(audioOk ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '128k']),
+    '-movflags', '+faststart', output
+  ], { timeout: 900_000 })
+}
+
 export async function downloadVideo(input) {
   const url = validateDownloadUrl(input)
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'video-'))
   const output = path.join(dir, 'video.%(ext)s')
   try {
     await ytdlp(url, {
-      format: 'best[ext=mp4][acodec!=none]/bestvideo[ext=mp4]+bestaudio[ext=m4a]',
+      format: 'bv*+ba/b',
+      formatSort: 'vcodec:h264,res:1080,acodec:aac',
       ffmpegLocation: ffmpeg,
       maxFilesize: `${MAX_BYTES}`,
       mergeOutputFormat: 'mp4',
@@ -58,7 +79,8 @@ export async function downloadVideo(input) {
 
     const files = (await fs.readdir(dir)).filter(name => name.startsWith('video.'))
     if (files.length !== 1) throw new DownloadError('I found no MP4 video to be had at that address.')
-    const file = path.join(dir, files[0])
+    const file = path.join(dir, 'whatsapp.mp4')
+    await toWhatsAppMp4(path.join(dir, files[0]), file)
     const { size } = await fs.stat(file)
     if (size > MAX_BYTES) throw new DownloadError(`That video exceeds my limit of ${MAX_VIDEO_MB} MB.`)
     return await fs.readFile(file)

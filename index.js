@@ -1,12 +1,10 @@
-import makeWASocket, { useMultiFileAuthState, DisconnectReason, downloadMediaMessage, jidNormalizedUser, normalizeMessageContent, fetchLatestBaileysVersion } from 'baileys'
-import pino from 'pino'
-import qrcode from 'qrcode-terminal'
+import { downloadMediaMessage, jidNormalizedUser, normalizeMessageContent } from 'baileys'
+import { connect } from './auth.js'
 import ffmpeg from 'ffmpeg-static'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import fs from 'node:fs/promises'
 import os from 'node:os'
-import readline from 'node:readline/promises'
 import { sendSoundSticker } from './sound.js'
 import { daily, library, read } from './puzzles.js'
 import { submit, top, weekOf } from './game.js'
@@ -16,6 +14,7 @@ import { downloadVideo, downloadSong, DownloadError, MAX_VIDEO_MB } from './down
 import { parseClip } from './clip.js'
 import { parseVoice, speak } from './tts.js'
 import { flip, eightBall, dice, choose, calc } from './fun.js'
+import { makeImage, makeMusic, MediaError } from './media.js'
 import path from 'node:path'
 
 const BOT_PREFIX = /^bot\b\s*/i
@@ -25,10 +24,12 @@ const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
 const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
 const sssPending = new Map(), commandCooldowns = new Map()
 let activeDownloads = 0
+const MUSIC_PER_DAY = Number(process.env.MUSIC_PER_DAY) || 10 // each clip costs money
+let music = { date: '', count: 0 }
 const GROUPS_ONLY = 'That diversion is reserved for groups.'
 const textOf = m => { const c = normalizeMessageContent(m.message); return (c?.conversation || c?.extendedTextMessage?.text || c?.imageMessage?.caption || c?.videoMessage?.caption || '').trim() }
 const DM_ALLOWED = (process.env.DM_ALLOWED || '').split(/[\s,]+/).map(n => n.replace(/\D/g, '')).filter(Boolean)
-const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3', 'vn'])
+const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3', 'vn', 'image', 'imagine', 'music', 'compose'])
 const COMMANDS = new Set([...LIMITED_COMMANDS, 'flip', 'dice', '8ball', 'choose', 'calc', 'ping', 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
 const CHESS_COMMANDS = new Set(['chess', 'ranks', 'rematch', 'p', 'accept', 'decline', 'predict', 'resign', 'draw'])
 let db = {}
@@ -111,6 +112,8 @@ _Pray begin every missive with_ *BOT*
 ▸ *BOT VN* <text> — I recite it aloud _(e.g._ *BOT VN fr: bonjour*_)_
 ▸ *BOT MP3* [0:10-0:40] — draw the sound from a video or voice note _(reply to it)_
 ▸ *BOT NOTE* — a round video missive _(reply to a video)_
+▸ *BOT IMAGE* <description> — I paint it for you
+▸ *BOT MUSIC* <description> — a new composition of thirty seconds
 
 🎨 *STICKERS*
 ▸ *BOT S* — fashion a sticker from a picture or video
@@ -306,12 +309,30 @@ async function handle(sock, msg, forced) {
     activeDownloads++
     try {
       const video = await downloadVideo(url)
-      return sock.sendMessage(jid, { video, mimetype: 'video/mp4', caption: 'Your moving picture, as requested.' })
+      // long videos arrive more reliably as a file attachment
+      const media = video.length > 64_000_000 ? { document: video, fileName: 'video.mp4' } : { video }
+      return await sock.sendMessage(jid, { ...media, mimetype: 'video/mp4', caption: 'Your moving picture, as requested.' })
     } catch (error) {
       if (error instanceof DownloadError) return reply(error.message)
       throw error
     } finally {
       activeDownloads--
+    }
+  }
+
+  if (['image', 'imagine', 'music', 'compose'].includes(cmd)) {
+    const prompt = text.slice(cmd.length).trim().slice(0, 500)
+    if (!prompt) return reply('Pray describe your desire, e.g. BOT IMAGE a fox in a top hat')
+    try {
+      if (cmd === 'image' || cmd === 'imagine')
+        return await sock.sendMessage(jid, { image: await makeImage(prompt), caption: '🎨 Your portrait, as commissioned.' }, { quoted: msg })
+      if (music.date !== today()) music = { date: today(), count: 0 }
+      if (music.count >= MUSIC_PER_DAY) return reply('The orchestra has retired for the day. Pray return on the morrow.')
+      music.count++
+      return await sock.sendMessage(jid, { audio: await makeMusic(prompt), mimetype: 'audio/mpeg', fileName: 'composition.mp3' }, { quoted: msg })
+    } catch (error) {
+      if (error instanceof MediaError) return reply(error.message)
+      throw error
     }
   }
 
@@ -525,19 +546,7 @@ async function handle(sock, msg, forced) {
   return reply(cmd === 'ban' ? 'Banished.' : 'Shown the door.')
 }
 
-let phone = (process.env.PAIR_NUMBER || '').replace(/\D/g, '')
-if (!phone && !process.env.SIM && process.stdin.isTTY && !await fs.access('auth/creds.json').then(() => true, () => false)) {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-  phone = (await rl.question('Your WhatsApp number with country code (e.g. 2348012345678), or Enter for QR: ')).replace(/\D/g, '')
-  rl.close()
-}
-
-let sock, online = false, retry, wait = 3000
-const reconnect = () => {
-  clearTimeout(retry)
-  retry = setTimeout(() => start().catch(e => { console.error(e.message); reconnect() }), wait)
-  wait = Math.min(wait * 2, 60000)
-}
+let sock, online = false
 // remember what the bot sends, so replies to it can be recognised
 function track(s) {
   const send = s.sendMessage.bind(s)
@@ -551,29 +560,8 @@ function track(s) {
   }
   return s
 }
-async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth')
-  const { version } = await fetchLatestBaileysVersion()
-  sock = makeWASocket({ auth: state, version, logger: pino({ level: 'silent' }) })
-  track(sock)
-  sock.ev.on('creds.update', saveCreds)
-  sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-    if (qr && phone && !state.creds.registered) {
-      try { console.log('Pairing code:', await sock.requestPairingCode(phone)) } catch (e) { console.error(e.message) }
-    } else if (qr) qrcode.generate(qr, { small: true })
-    if (connection === 'open') { online = true; wait = 3000; console.log('Bot online') }
-    if (connection === 'close') {
-      online = false
-      if (lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) reconnect()
-      else {
-        // a dead login can't be reused: wipe it and start pairing again
-        console.log('Logged out. Clearing the old login, a new pairing code is coming...')
-        await fs.rm('auth', { recursive: true, force: true }).catch(e => console.error(e.message))
-        wait = 3000; reconnect()
-      }
-    }
-  })
-  const s = sock
+function listen(s) {
+  sock = track(s)
   s.ev.on('messages.upsert', async ({ messages, type }) => {
     // one line per BOT message (never its contents), so the deploy logs show whether it arrived
     for (const m of messages) if (BOT_PREFIX.test(textOf(m))) console.log(`BOT message received: ${m.key.remoteJid?.endsWith('@g.us') ? 'group' : 'private'} chat, from this account: ${Boolean(m.key.fromMe)}, type: ${type}`)
@@ -612,4 +600,4 @@ setInterval(async () => {
 }, 15 * 60_000)
 
 if (process.env.SIM) (await import('./sim.js')).serve(handle, track)
-else start().catch(e => { console.error(e.message); reconnect() })
+else await connect({ onSocket: listen, onStatus: up => { online = up } })
