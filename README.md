@@ -29,4 +29,4 @@ Games are played in the group using `chess.js` for legal moves. During the other
 3. Set `DATA_DIR=/data`, `PAIR_NUMBER=234...`, and any media API keys you use.
 4. Read the pairing code in the deploy logs and link it in WhatsApp. Stop your local copy first.
 
-The volume stores the login and small group-level settings only. On startup, the bot removes the old puzzle archive and cache, and strips previously saved per-user records from `data.json`. Keep the `auth/` folder private; deleting it requires pairing again.
+The volume stores the login and small group-level settings only. On startup, the bot removes the old puzzle archive and cache, strips previously saved per-user records from `data.json`, and removes redundant auth backup files only when their main JSON file is valid. Keep the `auth/` folder private; deleting it requires pairing again.
