@@ -6,10 +6,8 @@ import { promisify } from 'node:util'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import { sendSoundSticker } from './sound.js'
-import { daily, library, read } from './puzzles.js'
-import { submit, top, weekOf } from './game.js'
-import { chessMessage, MOVE, gameFacts, replayVideo } from './chessgame.js'
-import { learn, isProtected, namesBoss, backfire, roastLine, aiReply, remember } from './banter.js'
+import { chessMessage, MOVE } from './chessgame.js'
+import { roastLine } from './banter.js'
 import { downloadVideo, downloadSong, DownloadError, MAX_VIDEO_MB } from './download.js'
 import { parseClip } from './clip.js'
 import { parseVoice, speak } from './tts.js'
@@ -18,25 +16,40 @@ import { makeImage, makeMusic, MediaError } from './media.js'
 import path from 'node:path'
 
 const BOT_PREFIX = /^bot\b\s*/i
-const TZ = 'Africa/Lagos', DAILY_HOUR = 8
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' })
 const run = promisify(execFile)
 const DATA = process.env.SIM ? 'data-sim.json' : 'data.json'
-const sent = new Map(), warned = new Set(), panels = new Map() // sent: ids of the bot's own messages
-const sssPending = new Map(), commandCooldowns = new Map()
+const warned = new Set(), panels = new Map()
+const sssPending = new Map()
 let activeDownloads = 0
 const MUSIC_PER_DAY = Number(process.env.MUSIC_PER_DAY) || 10 // each clip costs money
 let music = { date: '', count: 0 }
 const GROUPS_ONLY = 'That diversion is reserved for groups.'
-const textOf = m => { const c = normalizeMessageContent(m.message); return (c?.conversation || c?.extendedTextMessage?.text || c?.imageMessage?.caption || c?.videoMessage?.caption || '').trim() }
 const DM_ALLOWED = (process.env.DM_ALLOWED || '').split(/[\s,]+/).map(n => n.replace(/\D/g, '')).filter(Boolean)
-const LIMITED_COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'puzzle', 'library', 'solution', 'answer', 'top', 'ranks', 'roast', 'noroast', 'profile', 'replay', 'menu', 'download', 'play', 'mp3', 'vn', 'image', 'imagine', 'music', 'compose'])
-const COMMANDS = new Set([...LIMITED_COMMANDS, 'flip', 'dice', '8ball', 'choose', 'calc', 'ping', 'chess', 'accept', 'decline', 'rematch', 'p', 'predict', 'resign', 'draw', 'kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily'])
-const CHESS_COMMANDS = new Set(['chess', 'ranks', 'rematch', 'p', 'accept', 'decline', 'predict', 'resign', 'draw'])
+const COMMANDS = new Set(['s', 'ss', 'sss', 'note', 'toimg', 'poll', 'roast', 'menu', 'download', 'play', 'mp3', 'vn', 'image', 'imagine', 'music', 'compose', 'flip', 'dice', '8ball', 'choose', 'calc', 'ping', 'chess', 'accept', 'decline', 'p', 'resign', 'draw', 'kick', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome'])
+const CHESS_COMMANDS = new Set(['chess', 'p', 'accept', 'decline', 'resign', 'draw'])
 let db = {}
 try { db = JSON.parse(await fs.readFile(DATA, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }
 let writing = Promise.resolve()
 const save = () => (writing = writing.catch(() => {}).then(() => fs.writeFile(DATA, JSON.stringify(db, null, 2))))
-const group = id => (db[id] ??= { banned: [], warns: {}, antilink: false, welcome: false, daily: false, posted: '' })
+const GROUP_SETTINGS = new Set(['antilink', 'welcome', 'roastOff'])
+let changed = !db || typeof db !== 'object' || Array.isArray(db)
+if (changed) db = {}
+for (const [id, settings] of Object.entries(db)) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    delete db[id]
+    changed = true
+    continue
+  }
+  for (const key of Object.keys(settings)) {
+    if (!GROUP_SETTINGS.has(key) || typeof settings[key] !== 'boolean') {
+      delete settings[key]
+      changed = true
+    }
+  }
+}
+if (changed) await fs.writeFile(DATA, JSON.stringify(db, null, 2))
+const group = id => (db[id] ??= { antilink: false, welcome: false, roastOff: false })
 
 const ids = p => (typeof p === 'string' ? [p] : [p?.id, p?.lid, p?.phoneNumber]).filter(Boolean).map(jidNormalizedUser)
 const same = (a, b) => ids(a).some(x => ids(b).includes(x))
@@ -59,12 +72,6 @@ export async function toSticker(buf, video, secs = STICKER_SECONDS) {
     }
     throw new Error('Too large for a sticker, I fear. Pray try a shorter clip.')
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
-}
-
-const today = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ })
-async function sendPuzzle(sock, jid, date) {
-  const p = await read(date)
-  await sock.sendMessage(jid, { image: await fs.readFile(`library/${date}.png`), caption: `♟️ A Lichess puzzle, rated ${p.rating} (${date})\nIt falls to ${p.color} to move. ${date === today() ? 'Pray send BOT ANSWER <move>. The solution shall be revealed on the morrow.' : `For the answer: BOT SOLUTION ${date}`}` })
 }
 
 async function ffconvert(buf, args, ext) {
@@ -128,36 +135,25 @@ _Pray begin every missive with_ *BOT*
 ▸ *BOT 8BALL* <question> — consult the oracle
 ▸ *BOT CHOOSE* a | b | c
 ▸ *BOT CALC* (12+8)*3 · *BOT PING*
-▸ *BOT ROAST* @name · *BOT NOROAST* — to be spared my wit
+▸ *BOT ROAST* @name
 
 ♟️ *CHESS*
 ▸ *BOT CHESS* @name — issue a challenge, then *BOT ACCEPT* / *BOT DECLINE*
 ▸ *BOT CHESS STOP* — call off your game or challenge
-▸ *BOT RESIGN* · *BOT DRAW* · *BOT REMATCH*
-▸ *BOT P* <move> — declare a move in advance · *BOT PREDICT* @player
-▸ *BOT RANKS* · *BOT PROFILE* [@name] · *BOT REPLAY*
+▸ *BOT RESIGN* · *BOT DRAW*
+▸ *BOT P* <move> — declare a move in advance
 
-🧩 *PUZZLES*
-▸ *BOT PUZZLE* [date] · *BOT SOLUTION* [date]
-▸ *BOT ANSWER* Qxf7+ · *BOT LIBRARY*
-▸ *BOT TOP* [last] — the week’s honours
-
-💬 _To converse with me:_ *BOT* <whatever you please>
+_I answer commands only; ordinary chat is neither retained nor sent to an AI service._
 `
 const MOD_MENU = `━━━━━━━━━━━━━━━━━━━━
 🛡️ *FOR THE ADMINS*
-▸ *BOT KICK* · *BAN* · *UNBAN* · *WARN* · *RESETWARN* · *PROMOTE* · *DEMOTE* _(reply or @tag)_
-▸ *BOT ANTILINK* · *WELCOME* · *DAILY* on|off
+▸ *BOT KICK* · *PROMOTE* · *DEMOTE* _(reply or @tag)_
+▸ *BOT ANTILINK* · *WELCOME* on|off
 ▸ *BOT ROAST* on|off · *BOT TAGALL*
 ▸ *BOT DEL* — strike out a message _(reply to it)_`
 
-const cache = new Map()
 async function groupInfo(sock, jid) {
-  const hit = cache.get(jid)
-  if (hit && Date.now() - hit.at < 60000) return hit.meta
-  const meta = await sock.groupMetadata(jid)
-  cache.set(jid, { meta, at: Date.now() })
-  return meta
+  return sock.groupMetadata(jid)
 }
 
 async function handle(sock, msg, forced) {
@@ -184,8 +180,8 @@ async function handle(sock, msg, forced) {
   const ctx = (content?.extendedTextMessage || content?.imageMessage || content?.videoMessage || content?.audioMessage)?.contextInfo
   const reply = t => sock.sendMessage(jid, { text: t }, { quoted: msg })
 
-  // private chats: only the owner (this account, the boss numbers, or DM_ALLOWED numbers) may use the bot
-  if (!inGroup && !msg.key.fromMe && ![jid, msg.key.remoteJidAlt, sender.id, sender.phoneNumber].some(j => j && (isProtected(j) || DM_ALLOWED.includes(String(j).split('@')[0].split(':')[0].replace(/\D/g, ''))))) return
+  // private chats are available only to the bot account and explicitly allowed numbers
+  if (!inGroup && !msg.key.fromMe && ![jid, msg.key.remoteJidAlt, sender.id, sender.phoneNumber].some(j => j && DM_ALLOWED.includes(String(j).split('@')[0].split(':')[0].replace(/\D/g, '')))) return
   if (!prefixed && (!inGroup || !group(jid).antilink)) return
   const chessy = inGroup && (MOVE.test(text) || /^[1-6]$/.test(text))
   const me = { id: sock.user.id, lid: sock.user.lid }
@@ -194,10 +190,9 @@ async function handle(sock, msg, forced) {
   const commandWord = text.toLowerCase().split(/\s+/)[0]
   const directDownload = /^https?:\/\/\S+$/i.test(text)
   const isCommand = COMMANDS.has(commandWord) || directDownload
-  const talking = inGroup && !forced && Boolean(text) && !isCommand && !chessy && !sssAudioReply && !sent.has(msg.key.id)
-  if (inGroup && text && !forced && !sent.has(msg.key.id)) remember(jid, msg.pushName || 'someone', text)
+  const linkForModeration = inGroup && group(jid).antilink && /(https?:\/\/|chat\.whatsapp\.com|wa\.me\/)/i.test(text)
+  if (!isCommand && !chessy && !sssAudioReply && !linkForModeration) return
   const meta = inGroup ? await groupInfo(sock, jid) : null
-  if (meta) learn(meta.participants)
   const find = who => meta?.participants.find(p => same(p, who))
   const user = inGroup ? find(sender)?.id || sender.id : sender.id
   const isAdmin = Boolean(find(sender)?.admin) || msg.key.fromMe
@@ -209,17 +204,10 @@ async function handle(sock, msg, forced) {
   if (!prefixed) return
   if (inGroup) {
     // never treat the bot itself as the target when someone is replying to it
-    const other = ctx?.mentionedJid?.find(j => !same(j, me)) || (sent.has(ctx?.stanzaId) ? undefined : ctx?.participant)
-    const boss = msg.key.fromMe || isProtected(user) || isProtected(sender.phoneNumber)
+    const other = ctx?.mentionedJid?.find(j => !same(j, me)) || (same(ctx?.participant, me) ? undefined : ctx?.participant)
     if (!botAdmin && /^(chess|antilink)\b/i.test(text) && !warned.has(jid)) {
       warned.add(jid)
       await sock.sendMessage(jid, { text: '⚠️ I have not been appointed an admin, and so cannot clear away your commands and moves. Pray appoint me, that the parlour may be kept tidy.' })
-    }
-    if ((LIMITED_COMMANDS.has(commandWord) || directDownload) && !msg.key.fromMe) {
-      const key = `${jid}:${user}`, now = Date.now()
-      if (now - (commandCooldowns.get(key) || 0) < 15000) return
-      commandCooldowns.set(key, now)
-      if (commandCooldowns.size > 5000) commandCooldowns.delete(commandCooldowns.keys().next().value)
     }
     if (sssAudioReply) {
       if (!same(waitingSss.user, sender)) return reply('Only the person who made this request may furnish the audio.')
@@ -237,15 +225,10 @@ async function handle(sock, msg, forced) {
       return finishSss(waitingSss.visual, waitingSss.video, audio, clip)
     }
     const chessText = CHESS_COMMANDS.has(commandWord) ? `.${text}` : text
-    if (await chessMessage({ sock, jid, g, user, target: other && find(other)?.id, text: chessText, save,
+    if (await chessMessage({ sock, jid, g, user, target: other && find(other)?.id, text: chessText,
       tidy: () => { if (botAdmin || msg.key.fromMe) sock.sendMessage(jid, { delete: msg.key }).catch(() => {}) } })) return
 
     const [word, option] = text.toLowerCase().split(/\s+/)
-    if (word === 'noroast') {
-      const off = (g.noroast ??= {})
-      off[user] = !off[user]; await save()
-      return reply(off[user] ? 'Very well. You are safe from my wit.' : 'You are restored to the bill of fare.')
-    }
     if (word === 'roast') {
       if (['on', 'off'].includes(option)) {
         if (!isAdmin) return reply('That privilege is reserved for the admins.')
@@ -253,54 +236,13 @@ async function handle(sock, msg, forced) {
       }
       if (g.roastOff) return reply('Raillery is forbidden in this parlour.')
       const t = (other && find(other)?.id) || user
-      if (!boss && (isProtected(t) || namesBoss(text))) return reply(backfire())
-      if (isProtected(t)) return reply('I do not mock the master. Not even at the master’s own request.')
-      if (g.noroast?.[t]) return reply('That party has begged to be excused.')
       return sock.sendMessage(jid, { text: roastLine('@' + t.split('@')[0]), mentions: [t] })
-    }
-    if (word === 'profile') {
-      const t = (other && find(other)?.id) || user, s = g.chess?.[t]
-      return sock.sendMessage(jid, { text: s ? `👤 The record of @${t.split('@')[0]}\n${s.pts} points · ${s.w} won, ${s.d} drawn, ${s.l} lost · streak ${s.streak || 0}\n${s.ach?.join('\n') || 'No honours as yet'}` : 'No games have yet been played.', mentions: [t] })
-    }
-    if (word === 'replay') {
-      if (!g.replay) return reply('No game has yet been concluded.')
-      return sock.sendMessage(jid, { video: await replayVideo(g.replay), gifPlayback: true, caption: 'The most recent contest' })
-    }
-    if (talking) {
-      const aimed = other && isProtected(find(other)?.id || other)
-      if (!boss && (namesBoss(text) || aimed)) return reply(backfire())
-      const rows = Object.entries(g.chess || {}).sort((a, b) => b[1].pts - a[1].pts)
-      const at = rows.findIndex(r => r[0] === user), s = rows[at]?.[1]
-      const facts = `${s ? `rank ${at + 1} of ${rows.length}, ${s.w}W ${s.l}L` : 'never played'}; ${gameFacts(jid, user)}`
-      const q = normalizeMessageContent(ctx?.quotedMessage)
-      const theirs = q?.conversation || q?.extendedTextMessage?.text || q?.imageMessage?.caption || q?.videoMessage?.caption
-      const quoted = sent.has(ctx?.stanzaId) ? `(yours) ${sent.get(ctx.stanzaId)}` : theirs && !g.noroast?.[find(ctx.participant)?.id] ? `(another member's) ${theirs.slice(0, 500)}` : ''
-      const answer = await aiReply({ jid, user, name: msg.pushName || 'Player', text, quoted, facts, boss, gentle: g.roastOff || g.noroast?.[user] })
-      if (!answer) return
-      if (answer.text) {
-        remember(jid, 'Bot', answer.text)
-        await reply(answer.text)
-      }
-      if (answer.cmd) await handle(sock, msg, answer.cmd)
-      return
     }
   }
   const [cmd, arg] = text.toLowerCase().split(/\s+/)
 
   if (!inGroup) {
-    // chess and roasting need a group: say so instead of staying silent
-    if (CHESS_COMMANDS.has(cmd) || ['roast', 'noroast', 'profile', 'replay'].includes(cmd)) return reply(GROUPS_ONLY)
-    // anything else that isn't a command is conversation
-    if (!forced && !isCommand && !sent.has(msg.key.id)) {
-      const q = normalizeMessageContent(ctx?.quotedMessage)
-      const quoted = sent.has(ctx?.stanzaId) ? `(yours) ${sent.get(ctx.stanzaId)}` : q?.conversation || q?.extendedTextMessage?.text
-      const boss = msg.key.fromMe || isProtected(user) || isProtected(sender.phoneNumber)
-      if (text) remember(jid, msg.pushName || 'someone', text)
-      const answer = await aiReply({ jid, user, name: msg.pushName || 'Player', text: text || 'bot', quoted, facts: 'this is a private chat', boss, noWait: true })
-      if (!answer?.text) return
-      remember(jid, 'Bot', answer.text)
-      return reply(answer.text)
-    }
+    if (CHESS_COMMANDS.has(cmd) || cmd === 'roast') return reply(GROUPS_ONLY)
   }
 
   if (cmd === 'download' || directDownload) {
@@ -474,47 +416,16 @@ async function handle(sock, msg, forced) {
     return sock.sendMessage(jid, { sticker: await toSticker(buf, Boolean(inner.videoMessage)) })
   }
 
-  if (cmd === 'puzzle') {
-    const date = arg || await daily(today())
-    if (!(await library()).includes(date)) return reply('No such volume in my library. Pray consult BOT LIBRARY')
-    return sendPuzzle(sock, jid, date)
-  }
-  if (cmd === 'library') return panel({ text: (await library()).slice(-30).join('\n') || 'The shelves are bare. Pray send BOT PUZZLE first.' })
-  if (cmd === 'solution') {
-    const all = await library(), date = arg || all.filter(d => d < today()).at(-1)
-    if (date === today()) return reply('Today’s solution shall be unsealed on the morrow.')
-    if (!all.includes(date)) return reply('No such volume in my library.')
-    return reply((await read(date)).solution)
-  }
-
-  if (cmd === 'answer' || cmd === 'top') {
-    if (!inGroup) return reply(GROUPS_ONLY)
-    if (cmd === 'top') {
-      const rows = top(g, weekOf(today(), arg === 'last' ? 1 : 0))
-      if (!rows.length) return reply('No honours have yet been won.')
-      return panel({ text: '🏆 The Puzzle Roll of Honour\n' + rows.map(([u, n], i) => `${i + 1}. @${u.split('@')[0]}: ${n}`).join('\n'), mentions: rows.map(r => r[0]) })
-    }
-    const guess = text.split(/\s+/)[1], date = today()
-    if (!guess) return reply('Pray use BOT ANSWER <move>, e.g. BOT ANSWER Qxf7+')
-    if (!(await library()).includes(date)) return reply('Pray send BOT PUZZLE first.')
-    const user = find(sender)?.id || sender.id
-    const result = submit(g, user, guess, (await read(date)).solution, date)
-    await save()
-    // hide the guess so others cannot copy it
-    if (botAdmin) await sock.sendMessage(jid, { delete: msg.key })
-    return sock.sendMessage(jid, { text: `@${user.split('@')[0]} ${result}`, mentions: [user] })
-  }
-
-  const adminCmds = ['kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome', 'daily']
+  const adminCmds = ['kick', 'promote', 'demote', 'del', 'tagall', 'antilink', 'welcome']
   if (!adminCmds.includes(cmd)) return
   if (!inGroup) return reply(GROUPS_ONLY)
   if (!isAdmin) return reply('That privilege is reserved for the admins.')
 
   // these need the bot to be a group admin; everything else works without it
-  const needsBotAdmin = ['kick', 'ban', 'unban', 'warn', 'resetwarn', 'promote', 'demote', 'antilink']
+  const needsBotAdmin = ['kick', 'promote', 'demote', 'antilink']
   if (!botAdmin && needsBotAdmin.includes(cmd)) return reply('I can only do that once appointed an admin of the group.')
 
-  if (['antilink', 'welcome', 'daily'].includes(cmd)) {
+  if (['antilink', 'welcome'].includes(cmd)) {
     if (!['on', 'off'].includes(arg)) return reply(`Pray use BOT ${cmd.toUpperCase()} ON|OFF`)
     g[cmd] = arg === 'on'; await save(); return reply(`${cmd} is henceforth ${arg}.`)
   }
@@ -530,41 +441,15 @@ async function handle(sock, msg, forced) {
   const targetId = ctx?.mentionedJid?.[0] || ctx?.participant
   if (!targetId) return reply('Pray reply to, or @tag, the person in question.')
   const member = find(targetId), target = member || { id: targetId }
-  if (cmd === 'unban') { g.banned = g.banned.filter(b => !same(target, b)); await save(); return reply('The banishment is lifted.') }
-  if (cmd === 'resetwarn') { delete g.warns[target.id]; await save(); return reply('The slate is wiped clean.') }
-  if (['kick', 'ban', 'warn', 'demote'].includes(cmd) && (member?.admin || same(target, { id: sock.user.id, lid: sock.user.lid })))
+  if (['kick', 'demote'].includes(cmd) && (member?.admin || same(target, { id: sock.user.id, lid: sock.user.lid })))
     if (cmd !== 'demote' || member?.admin === 'superadmin') return reply('I shall not do that to an admin.')
   if (cmd === 'promote' || cmd === 'demote') return sock.groupParticipantsUpdate(jid, [target.id], cmd)
-  if (cmd === 'warn') {
-    const n = g.warns[target.id] = (g.warns[target.id] || 0) + 1
-    await save()
-    if (n < 3) return reply(`A caution, number ${n} of 3.`)
-    delete g.warns[target.id]; await save()
-  }
-  if (cmd === 'ban') { g.banned.push(...ids(target)); await save() }
   if (member) await sock.groupParticipantsUpdate(jid, [member.id], 'remove')
-  return reply(cmd === 'ban' ? 'Banished.' : 'Shown the door.')
+  return reply('Shown the door.')
 }
 
-let sock, online = false
-// remember what the bot sends, so replies to it can be recognised
-function track(s) {
-  const send = s.sendMessage.bind(s)
-  s.sendMessage = async (...args) => {
-    const m = await send(...args)
-    if (m?.key?.id && !args[1].delete) {
-      sent.set(m.key.id, args[1].text || args[1].caption || '')
-      if (sent.size > 1000) sent.delete(sent.keys().next().value)
-    }
-    return m
-  }
-  return s
-}
 function listen(s) {
-  sock = track(s)
   s.ev.on('messages.upsert', async ({ messages, type }) => {
-    // one line per BOT message (never its contents), so the deploy logs show whether it arrived
-    for (const m of messages) if (BOT_PREFIX.test(textOf(m))) console.log(`BOT message received: ${m.key.remoteJid?.endsWith('@g.us') ? 'group' : 'private'} chat, from this account: ${Boolean(m.key.fromMe)}, type: ${type}`)
     if (type !== 'notify') return
     for (const m of messages) {
       if (!m.message) continue
@@ -575,29 +460,17 @@ function listen(s) {
       }
     }
   })
-  s.ev.on('groups.update', updates => updates.forEach(u => cache.delete(u.id)))
   s.ev.on('group-participants.update', async ({ id, participants, action }) => {
-    cache.delete(id)
     if (action !== 'add') return
     const g = group(id)
     for (const p of participants) {
       const [pid] = ids(p)
       try {
-        if (g.banned.some(b => same(p, b))) await s.groupParticipantsUpdate(id, [pid], 'remove')
-        else if (g.welcome) await s.sendMessage(id, { text: `A most hearty welcome, @${pid.split('@')[0]} 🎩`, mentions: [pid] })
+        if (g.welcome) await s.sendMessage(id, { text: `A most hearty welcome, @${pid.split('@')[0]} 🎩`, mentions: [pid] })
       } catch (e) { console.error(e) }
     }
   })
 }
 
-setInterval(async () => {
-  const hour = Number(new Date().toLocaleString('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false }))
-  if (!online || hour < DAILY_HOUR) return
-  for (const [jid, g] of Object.entries(db)) {
-    if (!g.daily || g.posted === today()) continue
-    try { await sendPuzzle(sock, jid, await daily(today())); g.posted = today(); await save() } catch (e) { console.error(e.message) }
-  }
-}, 15 * 60_000)
-
-if (process.env.SIM) (await import('./sim.js')).serve(handle, track)
-else await connect({ onSocket: listen, onStatus: up => { online = up } })
+if (process.env.SIM) (await import('./sim.js')).serve(handle)
+else await connect({ onSocket: listen })

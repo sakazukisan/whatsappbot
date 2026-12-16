@@ -22,8 +22,7 @@ const PAGE = `<!doctype html><meta name=viewport content="width=device-width"><t
 <script>let reply='',seen='';const go=async()=>{if(!t.value)return;const body=JSON.stringify({who:w.value,text:t.value,reply});t.value=reply='';r.textContent='';await fetch('/send',{method:'POST',headers:{'content-type':'application/json'},body})}
 b.onclick=go;t.onkeydown=e=>e.key==='Enter'&&go()
 setInterval(async()=>{const s=await(await fetch('/chat')).text();if(s===seen)return;seen=s;document.querySelector('main').replaceChildren(...JSON.parse(s).map(m=>{const d=document.createElement('div');d.className='m';d.textContent=m.who+': '+m.text;if(m.src){const e=document.createElement(m.tag);e.src=m.src;if(m.tag==='video')e.controls=e.autoplay=true;d.append(e)}d.onclick=()=>{reply=m.id;r.textContent='Replying to: '+m.text.slice(0,50)};return d}));scrollTo(0,1e9)},1000)</script>`
-export function serve(handle, track) {
-  track(sock)
+export function serve(handle) {
   http.createServer(async (req, res) => {
     if (req.url === '/chat') return res.end(JSON.stringify(chat))
     if (req.url !== '/send') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(PAGE)

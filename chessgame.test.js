@@ -48,7 +48,7 @@ test('a late move flags the player instead of being accepted', async () => {
       return { key: { id: `m${sent.length}` } }
     }
   }
-  const options = { sock, jid, g: {}, save: async () => {}, tidy: () => {} }
+  const options = { sock, jid, g: {}, tidy: () => {} }
   const originalNow = Date.now
   let now = originalNow()
 
@@ -77,7 +77,7 @@ test('one premove per player can be undone, replaced, and auto-played', async ()
       return { key: { id: `m${sent.length}` } }
     }
   }
-  const options = { sock, jid, g: {}, save: async () => {}, tidy: () => {} }
+  const options = { sock, jid, g: {}, tidy: () => {} }
   const random = Math.random
 
   try {
@@ -111,6 +111,35 @@ test('one premove per player can be undone, replaced, and auto-played', async ()
     assert.match(sent.filter(message => message.image).at(-1).caption, /advance move \(c4\) was not permitted/)
     await chessMessage({ ...options, user: 'black', text: 'd5' })
     assert.match(sent.filter(message => message.image).at(-1).caption, /^d5/)
+  } finally {
+    Math.random = random
+    await chessMessage({ ...options, user: 'white', text: '.chess stop' })
+  }
+})
+
+test('completed games do not persist player records or replays', async () => {
+  const jid = 'no-history-test@g.us'
+  const groupSettings = {}
+  const sent = []
+  const sock = {
+    sendMessage: async (_jid, content) => {
+      sent.push(content)
+      return { key: { id: `m${sent.length}` } }
+    }
+  }
+  const options = { sock, jid, g: groupSettings, tidy: () => {} }
+  const random = Math.random
+
+  try {
+    Math.random = () => 0
+    await chessMessage({ ...options, user: 'white', target: 'black', text: '.chess @black' })
+    await chessMessage({ ...options, user: 'white', text: '1' })
+    await chessMessage({ ...options, user: 'black', text: '.accept' })
+    for (const [user, move] of [['white', 'f3'], ['black', 'e5'], ['white', 'g4'], ['black', 'Qh4']])
+      await chessMessage({ ...options, user, text: move })
+
+    assert.deepEqual(groupSettings, {})
+    assert.match(sent.filter(message => message.image).at(-1).caption, /victorious by checkmate/)
   } finally {
     Math.random = random
     await chessMessage({ ...options, user: 'white', text: '.chess stop' })
